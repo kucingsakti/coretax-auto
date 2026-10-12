@@ -244,10 +244,12 @@ class CekImportCoreTaxAction(BaseAction):
                         log.info(f"Applied year filter: {self.masa_pajak_tahun}")
 
                     if self.masa_pajak_bulan:
-                        try: # Clear existing
-                            clear_icon = self.driver.find_element(By.CSS_SELECTOR, '#filterTaxInvoicePeriod .p-dropdown-clear-icon.pi.pi-times')
+                        try: # Clear existing (probe: icon is absent when no period is set)
+                            with self.no_implicit_wait():
+                                clear_icon = self.driver.find_element(By.CSS_SELECTOR, '#filterTaxInvoicePeriod .p-dropdown-clear-icon.pi.pi-times')
                             clear_icon.click()
-                        except: pass
+                        except Exception:
+                            pass
 
                         period_dropdown = self.driver.find_element(By.ID, "filterTaxInvoicePeriod")
                         period_dropdown.click()

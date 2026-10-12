@@ -496,6 +496,11 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.tree.column("Nama", width=250, anchor="w")
         self.tree.column("Status", width=100, anchor="center")
 
+        # Row colours per status: "Invalid" = not registered in CoreTax,
+        # "Error" = could not be checked (re-validated on the next run)
+        self.tree.tag_configure("Invalid", foreground="#FF6B6B")
+        self.tree.tag_configure("Error", foreground="#FFA726")
+
         # Add scrollbar
         scrollbar = ttk.Scrollbar(
             tree_container, orient="vertical", command=self.tree.yview
@@ -2053,7 +2058,8 @@ class CoreTaxAutoGUI(ctk.CTk):
             nama = data.get("nama", "")
             status = data.get("status", "Unknown")
 
-            self.tree.insert("", "end", values=(idx, nik, npwp_formatted, nama, status))
+            tags = (status,) if status in ("Invalid", "Error") else ()
+            self.tree.insert("", "end", values=(idx, nik, npwp_formatted, nama, status), tags=tags)
 
         # Auto-scroll to bottom if new data added
         if self.nik_npwp_data:

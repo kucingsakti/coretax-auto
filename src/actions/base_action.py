@@ -2,6 +2,7 @@
 
 import time
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from typing import Any, Callable, Optional
 
 from selenium.common.exceptions import (
@@ -62,6 +63,22 @@ class BaseAction(ABC):
             bool: True if stop has been requested
         """
         return self.stop_requested
+
+    @contextmanager
+    def no_implicit_wait(self):
+        """
+        Temporarily disable the driver's implicit wait.
+
+        The browser is launched with implicitly_wait(10), which makes every
+        failed element lookup block for 10 seconds and so overrides short
+        explicit waits. Use this around explicit waits/probes that must honour
+        their own (shorter) timeout. Restores the launch value of 10 seconds.
+        """
+        self.driver.implicitly_wait(0)
+        try:
+            yield
+        finally:
+            self.driver.implicitly_wait(10)
 
     def update_progress(self, message: str, percentage: int = 0):
         """

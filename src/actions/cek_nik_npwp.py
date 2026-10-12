@@ -1,6 +1,7 @@
 """Action handler for Cek NIK NPWP feature"""
 
-from typing import Optional
+from typing import Callable, Optional
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
 from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.logger import log
@@ -12,8 +13,69 @@ import time
 import random
 
 
+class NameFieldStable:
+    """
+    WebDriverWait condition: the Name field shows the same non-empty value,
+    observed continuously for at least ``stable_for`` seconds.
+
+    The Name field is cleared before every input, so any non-empty value that
+    appears afterwards is CoreTax's answer for the current ID, even when it is
+    identical to the previous row's name (NIK-1). Stability is measured from the
+    first observation of a value rather than from the previous poll, so it works
+    at any poll frequency (NIK-3). A value that is still being filled in
+    ("B" -> "BU" -> "BUDI") is only returned once it has settled.
+
+    Returns the value when stable, otherwise False (WebDriverWait keeps polling).
+    """
+
+    # CSS classes that indicate the website is still updating the field
+    UPDATING_CLASSES = ("updating", "loading", "pending", "processing")
+
+    def __init__(self, locator: tuple, stable_for: float = 0.3,
+                 clock: Callable[[], float] = time.monotonic):
+        self.locator = locator
+        self.stable_for = stable_for
+        self.clock = clock
+        self._value = None
+        self._since = None
+
+    def _reset(self):
+        self._value = None
+        self._since = None
+
+    def __call__(self, driver):
+        try:
+            element = driver.find_element(*self.locator)
+            # The CoreTax Name field is always disabled, so is_enabled() says
+            # nothing about updates; readonly or a loading class does.
+            class_attr = (element.get_attribute("class") or "").lower()
+            if element.get_attribute("readonly") or any(c in class_attr for c in self.UPDATING_CLASSES):
+                self._reset()
+                return False
+            value = element.get_attribute("value") or ""
+        except (NoSuchElementException, StaleElementReferenceException):
+            self._reset()
+            return False
+
+        now = self.clock()
+        if not value.strip():
+            self._reset()
+            return False
+        if value != self._value:
+            self._value = value
+            self._since = now
+            return False
+        if now - self._since >= self.stable_for:
+            return value
+        return False
+
+
 class CekNikNpwpAction(BaseAction):
     """Action for managing NIK and NPWP data"""
+
+    # Abort the run after this many consecutive "Error" results (likely a
+    # session/website problem rather than bad data)
+    MAX_CONSECUTIVE_ERRORS = 5
 
     def __init__(self, tax_type: TaxType, driver, nik_npwp_data: list):
         """
@@ -40,22 +102,18 @@ class CekNikNpwpAction(BaseAction):
         Sequential Processing Workflow:
         1. Navigate to CoreTax website
         2. For each NIK/NPWP entry:
-           a. Mark validation as in progress (prevents concurrent processing)
+           a. Skip entries that are already "Valid"
            b. Validate the entry using validate_id_on_website()
-           c. Store validation result
-           d. Mark validation as complete
-           e. Verify field state is clean before next validation
-           f. Wait 3 seconds between validations for stability
+              (which clears the Name and NIK/NPWP fields before every input)
+           c. Store the result: "Valid" (with name), "Invalid" (CoreTax
+              "not found" popup) or "Error" (website/session problem; the
+              existing name is kept and the entry is retried on the next run)
+           d. Wait the configured inter-validation delay
         3. Log final results
-        
-        Field State Verification Between Validations:
-        - Verifies Name field is empty after each validation
-        - Verifies NIK/NPWP input field is empty after each validation
-        - Attempts to clear fields if they're not empty
-        - Logs warnings if fields cannot be cleaned
-        
-        This ensures each validation starts with a clean state, preventing
-        data contamination between validations (Requirements 3.4, 5.4).
+
+        The run stops (returns False) when the user presses Stop, leaving the
+        current entry untouched, or after MAX_CONSECUTIVE_ERRORS consecutive
+        "Error" results, which usually means the login session has expired.
 
         Returns:
             bool: True if action completed successfully, False if errors occurred
@@ -94,13 +152,16 @@ class CekNikNpwpAction(BaseAction):
                 self.update_progress(f"Error: Gagal membuka URL - {str(e)}", 100)
                 return False
 
-            # Wait for page to load
-            import time
-            time.sleep(3)
+            # Wait for page to load (the loop below honours a Stop request)
+            self._sleep_unless_stopped(3)
 
-            # Track previous name to detect if field is not updating
+            # Name of the previous valid entry (logging only: the Name field is
+            # cleared before every input, so detection never compares with it)
             previous_name = None
-            
+            error_count = 0
+            consecutive_errors = 0
+            stopped = False
+
             # Flag to track if a validation is currently in progress
             # This ensures no concurrent validation attempts
             validation_in_progress = False
@@ -167,53 +228,68 @@ class CekNikNpwpAction(BaseAction):
                                    10 + int((idx / total_items) * 80))
 
                 # Validate the ID
-                is_valid, new_name = self.validate_id_on_website(id_number, previous_name)
+                status, new_name = self.validate_id_on_website(id_number, previous_name)
+                validation_in_progress = False
+
+                if status == "Stopped":
+                    # Leave the entry untouched so it is validated on the next run
+                    log.warning(f"SEQUENTIAL PROCESSING: Stop requested during entry {idx + 1}/{total_items} - entry left unchanged")
+                    stopped = True
+                    break
 
                 # Process validation result
-                if is_valid:
+                if status == "Valid":
                     item['validation_result'] = 'Valid'
                     item['status'] = 'Valid'
                     item['nama'] = new_name
                     valid_count += 1
-                    # Update previous_name for next iteration's change detection
                     previous_name = new_name
-                else:
+                    consecutive_errors = 0
+                elif status == "Invalid":
+                    # CoreTax explicitly reported the ID as not registered
                     item['validation_result'] = 'Invalid'
                     item['status'] = 'Invalid'
                     item['nama'] = ''
                     invalid_count += 1
-                    # For invalid entries, the Name field should be empty after clearing
-                    # So set previous_name to empty for next iteration
-                    previous_name = ''
+                    consecutive_errors = 0
+                else:
+                    # Website/session problem, not a verdict on the ID: keep the
+                    # existing name; the entry is re-validated on the next run
+                    item['validation_result'] = 'Error'
+                    item['status'] = 'Error'
+                    error_count += 1
+                    consecutive_errors += 1
 
                 validated_count += 1
-                validation_in_progress = False
-                
-                # OPTIMIZATION: Clear fields between validations instead of refreshing page
-                # This is much faster than page refresh and sufficient for most cases
-                # Only refresh on errors (handled in exception blocks)
-                # 
-                # IMPORTANT: We must read the Name field value BEFORE clearing
-                # because after clearing it will be empty, and we need the actual
-                # value for the next validation's change detection
+
+                if consecutive_errors >= self.MAX_CONSECUTIVE_ERRORS:
+                    log.error(f"SEQUENTIAL PROCESSING: {consecutive_errors} consecutive errors - aborting (session expired?)")
+                    self.update_progress(
+                        f"Dihentikan: {self.MAX_CONSECUTIVE_ERRORS} error berturut-turut, cek sesi login", 100
+                    )
+                    return False
+
                 if idx < total_items - 1:
-                    log.info(f"SEQUENTIAL PROCESSING: Clearing fields for next entry (Entry {idx + 1})...")
-                    self._clear_all_fields()
-                    # Use configurable inter-validation delay for stability (Requirement 2.3)
+                    # Use configurable inter-validation delay for stability (Requirement 2.3);
+                    # fields are cleared by validate_id_on_website() before each input
                     inter_delay = self.timing_config.get_inter_validation_delay()
                     log.debug(f"execute: Using inter_validation_delay: {inter_delay:.2f}s")
-                    time.sleep(inter_delay)
+                    self._sleep_unless_stopped(inter_delay)
+
+            if stopped:
+                self.update_progress("Proses dihentikan oleh user", 100)
+                return False
 
             # Log completion of all sequential processing
             log.info("=" * 80)
             log.info(f"SEQUENTIAL PROCESSING: All {total_items} entries completed")
-            log.info(f"Final results: {valid_count} valid, {invalid_count} invalid out of {validated_count} total")
+            log.info(f"Final results: {valid_count} valid, {invalid_count} invalid, {error_count} error out of {validated_count} total")
             log.info("No concurrent validations occurred - all processing was sequential")
             log.info("=" * 80)
 
-            log.info(f"Validation complete: {valid_count} valid, {invalid_count} invalid out of {validated_count} total")
+            log.info(f"Validation complete: {valid_count} valid, {invalid_count} invalid, {error_count} error out of {validated_count} total")
             self.update_progress(
-                f"Selesai: {valid_count} valid, {invalid_count} invalid dari {validated_count} data",
+                f"Selesai: {valid_count} valid, {invalid_count} invalid, {error_count} error dari {validated_count} data",
                 100
             )
 
@@ -230,13 +306,18 @@ class CekNikNpwpAction(BaseAction):
         Clear both NIK/NPWP input and Name field for a clean state.
         
         This is a faster alternative to page refresh for sequential processing.
+
+        Returns:
+            bool: True if the Name field is empty afterwards. Name detection
+            relies on it: any non-empty value appearing later must be the
+            website's answer for the new ID, not a leftover.
         """
         try:
             from selenium.webdriver.common.by import By
             from selenium.webdriver.common.keys import Keys
             
             # Clear Name field
-            self._clear_name_field()
+            name_cleared = self._clear_name_field()
             
             # Clear NIK/NPWP field
             try:
@@ -248,7 +329,7 @@ class CekNikNpwpAction(BaseAction):
             except Exception as e:
                 log.warning(f"Could not clear input field: {e}")
             
-            return True
+            return name_cleared
         except Exception as e:
             log.error(f"Error in _clear_all_fields: {e}")
             return False
@@ -294,9 +375,10 @@ class CekNikNpwpAction(BaseAction):
             
             # Try to find the Name field
             try:
-                name_field = WebDriverWait(self.driver, 5).until(
-                    EC.presence_of_element_located((By.ID, "Name-input"))
-                )
+                with self.no_implicit_wait():
+                    name_field = WebDriverWait(self.driver, 5).until(
+                        EC.presence_of_element_located((By.ID, "Name-input"))
+                    )
             except TimeoutException:
                 log.warning(f"_clear_name_field{id_log}: Name field not found within timeout")
                 return False
@@ -364,258 +446,55 @@ class CekNikNpwpAction(BaseAction):
             log.error(f"_clear_name_field{id_log}: Unexpected error: {e}")
             return False
 
-    def _wait_for_name_field_change(self, previous_value: str, timeout: float = None, id_number: str = None) -> Optional[str]:
+    def _wait_for_name_field_value(self, timeout: float = None, id_number: str = None) -> Optional[str]:
         """
-        Wait for the Name field value to change from its previous state.
-        
-        This method implements an explicit wait mechanism that monitors the Name field
-        for value changes, ensuring we don't read stale data from previous validations.
-        It also handles cases where the field is disabled or readonly, and checks for
-        field being in an "updating" state to properly synchronize with website updates.
-        
-        Requirements Satisfied:
-        - 1.2: Waits for Name field to change before reading new value
-        - 1.3: Uses configurable random timeout from timing_config
-        - 3.1: Implements explicit wait mechanism (no fixed sleeps)
-        - 3.3: Handles disabled/readonly fields by waiting for them to become enabled
-        - 5.2: Uses configurable poll_frequency from timing_config
-        - 5.3: Synchronizes with website field updates
-        - 7.3: Logs actual timeout values being used
-        
-        Implementation Details:
-        - Uses custom WebDriverWait expected condition (FieldValueChanged)
-        - Polls at configurable poll_frequency interval
-        - Detects when field is in "updating" state (disabled, readonly, or has updating CSS class)
-        - Waits for field to become enabled and interactive
-        - Ensures value has stabilized before returning (0.5s stability check)
-        - Uses explicit waits instead of fixed time.sleep() calls
-        
-        The FieldValueChanged Condition:
-        - Checks if field is enabled (not disabled)
-        - Checks if field is not readonly
-        - Checks for CSS classes indicating loading/updating state
-        - Waits for value to change AND stabilize
-        - Returns new value only when field is ready and stable
-        
+        Wait until the (previously cleared) Name field shows a stable, non-empty value.
+
+        Uses the NameFieldStable condition, polled at timing_config.poll_frequency,
+        with implicit wait disabled so the timeout is honoured. Returns early when
+        stop is requested, so Stop takes effect within one poll.
+
         Args:
-            previous_value: The previous value of the Name field to compare against
-            timeout: Maximum time to wait for change in seconds (default: uses timing_config)
+            timeout: Maximum time to wait in seconds (default: uses timing_config)
             id_number: NIK/NPWP being validated (optional, for logging purposes)
-            
+
         Returns:
-            Optional[str]: The new field value if it changed, None if timeout or error occurred
-            
-        Example:
-            >>> new_name = self._wait_for_name_field_change("", id_number="1234567890123456")
-            >>> if new_name:
-            >>>     print(f"Field updated to: {new_name}")
-            >>> else:
-            >>>     print("Field did not update within timeout")
+            Optional[str]: The name, or None on timeout, stop request or error
         """
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.common.by import By
+        from selenium.common.exceptions import TimeoutException
+
+        id_log = f" for NIK/NPWP {id_number}" if id_number else ""
+
+        if timeout is None:
+            timeout = self.timing_config.get_name_field_timeout()
+        poll_freq = self.timing_config.poll_frequency
+        log.info(f"Waiting for a stable Name field value{id_log} (timeout: {timeout:.2f}s, poll: {poll_freq:.2f}s)")
+
+        condition = NameFieldStable((By.ID, "Name-input"))
+
+        def stable_or_stop(driver):
+            if self.is_stop_requested():
+                return True
+            return condition(driver)
+
         try:
-            from selenium.webdriver.support.ui import WebDriverWait
-            from selenium.webdriver.support import expected_conditions as EC
-            from selenium.webdriver.common.by import By
-            from selenium.common.exceptions import TimeoutException, NoSuchElementException, StaleElementReferenceException
-            import time
-            
-            id_log = f" for NIK/NPWP {id_number}" if id_number else ""
-            
-            # Get timeout from timing_config if not explicitly provided
-            if timeout is None:
-                timeout = self.timing_config.get_name_field_timeout()
-            
-            # Get poll_frequency from timing_config
-            poll_freq = self.timing_config.poll_frequency
-            
-            # Log actual timing values being used (Requirement 7.3)
-            log.debug(f"_wait_for_name_field_change{id_log}: Using timeout={timeout:.2f}s, poll_frequency={poll_freq:.2f}s")
-            
-            # ========================================================================
-            # CUSTOM EXPECTED CONDITION: FieldValueChanged
-            # ========================================================================
-            # This custom condition is the heart of our synchronization mechanism.
-            # It ensures we don't read stale data by:
-            # 1. Detecting when the website is updating the field
-            # 2. Waiting for the update to complete
-            # 3. Verifying the value has actually changed
-            # 4. Ensuring the value is stable before returning
-            #
-            # This replaces fixed time.sleep() calls with intelligent waiting.
-            # ========================================================================
-            class FieldValueChanged:
-                """
-                Custom expected condition that waits for a field value to change.
-                
-                This condition properly synchronizes with website field updates by:
-                1. Checking if the field is in an "updating" state (disabled, readonly, or has updating class)
-                2. Waiting for the field to become enabled and interactive
-                3. Verifying the value has actually changed from the previous value
-                4. Ensuring the value has stabilized (0.5s stability check)
-                5. Using explicit waits instead of fixed sleeps
-                
-                Synchronization Strategy:
-                - Detects "updating" state by checking:
-                  * is_enabled() returns False (field disabled)
-                  * readonly attribute is set
-                  * CSS classes contain updating/loading/disabled/pending/processing
-                - Waits for field to become enabled and interactive
-                - Only returns value when field is stable and changed
-                """
-                
-                def __init__(self, locator, old_value):
-                    """
-                    Initialize the condition.
-                    
-                    Args:
-                        locator: Tuple of (By, locator_string) for finding the element
-                        old_value: The previous value to compare against
-                    """
-                    self.locator = locator
-                    self.old_value = old_value if old_value else ""
-                    self.last_check_time = time.time()
-                    self.update_detected = False
-                    
-                def __call__(self, driver):
-                    """
-                    Check if the field value has changed and is ready to be read.
-                    
-                    This method implements proper synchronization with website updates by:
-                    - Detecting when the field is in an "updating" state
-                    - Waiting for the update to complete
-                    - Only returning a value when the field is stable and changed
-                    
-                    Synchronization Flow:
-                    1. Check if field is enabled (not disabled)
-                    2. Check if field is readonly
-                    3. Check for CSS classes indicating updating state
-                    4. If updating: Return False (keep waiting)
-                    5. If enabled: Check if value changed
-                    6. If changed: Wait for stability (0.5s)
-                    7. If stable: Return new value
-                    
-                    This ensures we never read a value while the website is still
-                    updating it, preventing race conditions and stale data.
-                    
-                    Args:
-                        driver: WebDriver instance
-                        
-                    Returns:
-                        str or False: New value if changed and stable, False if still updating or not changed
-                    """
-                    try:
-                        element = driver.find_element(*self.locator)
-                        
-                        # ============================================================
-                        # FIELD STATE DETECTION (UPDATED FOR DISABLED FIELDS)
-                        # ============================================================
-                        # IMPORTANT: The Name field on CoreTax is DISABLED by default
-                        # but still contains values. We should NOT treat disabled as
-                        # "updating" state. Instead, we check:
-                        # 1. readonly attribute - indicates field is being updated
-                        # 2. CSS classes - indicates loading/updating state
-                        # 
-                        # We IGNORE is_enabled() because the field is always disabled
-                        # but we can still read its value.
-                        # ============================================================
-                        is_readonly = element.get_attribute('readonly')
-                        class_attr = element.get_attribute('class') or ""
-                        
-                        # Check for common updating/loading CSS classes
-                        # Note: We removed 'disabled' from this list because the field
-                        # is disabled by default, not because it's updating
-                        is_updating = any(indicator in class_attr.lower() for indicator in 
-                                        ['updating', 'loading', 'pending', 'processing'])
-                        
-                        # If field is readonly or has updating class, it's being updated by the website
-                        # We do NOT check is_enabled() anymore
-                        if is_readonly or is_updating:
-                            if not self.update_detected:
-                                log.debug(f"_wait_for_name_field_change: Field is in updating state "
-                                        f"(readonly={is_readonly}, updating_class={is_updating})")
-                                self.update_detected = True
-                            return False
-                        
-                        # ============================================================
-                        # VALUE CHANGE AND STABILITY CHECK
-                        # ============================================================
-                        # Field is ready - check if value has changed
-                        # We can read the value even if the field is disabled
-                        current_value = element.get_attribute('value')
-                        if current_value is None:
-                            current_value = ""
-                        
-                        # If we detected an update state before, log that the field is now ready
-                        if self.update_detected:
-                            log.debug(f"_wait_for_name_field_change: Field update completed, now checking value")
-                        
-                        # Check if value has changed from the old value
-                        if current_value != self.old_value:
-                            # ========================================================
-                            # STABILITY CHECK
-                            # ========================================================
-                            # Value has changed - but we need to ensure it's stable.
-                            # The website might still be updating the value character
-                            # by character. We wait 0.3s to ensure the value has
-                            # fully stabilized before returning it.
-                            #
-                            # This prevents reading partial values like:
-                            # "J" -> "Jo" -> "Joh" -> "John" -> "John Doe"
-                            # We want to wait until it's fully "John Doe"
-                            # Optimized from 0.5s to 0.3s for faster response
-                            # ========================================================
-                            current_time = time.time()
-                            if current_time - self.last_check_time < 0.3:
-                                # Too soon since last check - wait for stability
-                                log.debug(f"_wait_for_name_field_change: Value changed but waiting for stability")
-                                self.last_check_time = current_time
-                                return False
-                            
-                            # Value has changed and appears stable
-                            log.debug(f"_wait_for_name_field_change: Value changed and stable: '{self.old_value}' -> '{current_value}'")
-                            return current_value
-                        
-                        # Value hasn't changed yet - update last check time
-                        self.last_check_time = time.time()
-                        return False
-                        
-                    except (NoSuchElementException, StaleElementReferenceException) as e:
-                        log.debug(f"_wait_for_name_field_change: Element not found or stale: {e}")
-                        return False
-                    except Exception as e:
-                        log.warning(f"_wait_for_name_field_change: Error in condition check: {e}")
-                        return False
-            
-            # Log the start of waiting
-            log.info(f"Waiting for Name field to change{id_log}: Old value = '{previous_value}' (timeout: {timeout:.2f}s)")
-            log.info(f"Using explicit wait mechanism to synchronize with website field updates{id_log}")
-            
-            # Create the custom expected condition
-            field_locator = (By.ID, "Name-input")
-            condition = FieldValueChanged(field_locator, previous_value)
-            
-            # Wait for the field value to change using explicit wait (no fixed sleeps)
-            try:
-                # Use WebDriverWait with configurable polling interval from timing_config
-                new_value = WebDriverWait(self.driver, timeout, poll_frequency=poll_freq).until(condition)
-                
-                if new_value:
-                    log.info(f"Name field changed{id_log}: Old value = '{previous_value}', New value = '{new_value}'")
-                    log.info(f"Website field update completed and synchronized{id_log}")
-                    return new_value
-                else:
-                    log.warning(f"_wait_for_name_field_change{id_log}: Timeout waiting for field to change from '{previous_value}'")
-                    log.warning(f"Field may still be updating or value did not change{id_log}")
-                    return None
-                    
-            except TimeoutException:
-                log.warning(f"_wait_for_name_field_change{id_log}: Timeout ({timeout}s) - field did not change from '{previous_value}'")
-                log.warning(f"Website field update may not have completed or field value remained the same{id_log}")
-                return None
-                
-        except Exception as e:
-            log.error(f"_wait_for_name_field_change{id_log}: Unexpected error: {e}")
+            with self.no_implicit_wait():
+                result = WebDriverWait(self.driver, timeout, poll_frequency=poll_freq).until(stable_or_stop)
+        except TimeoutException:
+            log.warning(f"_wait_for_name_field_value{id_log}: Timeout ({timeout:.2f}s) - no stable name appeared")
             return None
+        except Exception as e:
+            log.error(f"_wait_for_name_field_value{id_log}: Unexpected error: {e}")
+            return None
+
+        if result is True:
+            log.warning(f"_wait_for_name_field_value{id_log}: Stop requested while waiting")
+            return None
+
+        log.info(f"Name field value{id_log}: '{result}'")
+        return result
 
     def _verify_field_state(self, field_id: str, expected_state: str) -> bool:
         """
@@ -673,9 +552,10 @@ class CekNikNpwpAction(BaseAction):
             
             # Try to find the field
             try:
-                field = WebDriverWait(self.driver, 5).until(
-                    EC.presence_of_element_located((By.ID, field_id))
-                )
+                with self.no_implicit_wait():
+                    field = WebDriverWait(self.driver, 5).until(
+                        EC.presence_of_element_located((By.ID, field_id))
+                    )
             except TimeoutException:
                 log.warning(f"_verify_field_state: Field '{field_id}' not found within timeout")
                 # If we're checking for 'hidden', not finding the element could mean it's hidden
@@ -837,574 +717,274 @@ class CekNikNpwpAction(BaseAction):
             log.debug(f"_check_for_popup{id_log}: Using popup_check_timeout={timeout:.2f}s")
             log.info(f"Checking for confirmation dialog{id_log} (timeout: {timeout:.2f}s)")
             
-            # Try to find the confirmation dialog popup
-            try:
-                popup = WebDriverWait(self.driver, timeout).until(
-                    EC.presence_of_element_located((
+            # Implicit wait disabled so the short explicit timeouts are honoured (NIK-4)
+            with self.no_implicit_wait():
+                # Try to find the confirmation dialog popup (stop-aware, so a Stop
+                # request does not have to wait for the full popup timeout)
+                try:
+                    find_popup = EC.presence_of_element_located((
                         By.CSS_SELECTOR,
                         "div.p-dialog.p-confirm-dialog"
                     ))
-                )
-                
-                # Verify the popup is actually displayed
-                if not popup.is_displayed():
-                    log.debug(f"_check_for_popup{id_log}: Popup element found but not displayed")
-                    return False
-                
-                log.info(f"Confirmation dialog detected{id_log} - NIK/NPWP not registered")
-                
-                # Try to find and click the reject button
-                try:
-                    # Wait for the reject button to be clickable
-                    reject_button = WebDriverWait(self.driver, 2).until(
-                        EC.element_to_be_clickable((
-                            By.CSS_SELECTOR,
-                            "button.p-confirm-dialog-reject"
-                        ))
+                    popup = WebDriverWait(self.driver, timeout).until(
+                        lambda d: self.is_stop_requested() or find_popup(d)
                     )
-                    
-                    reject_button.click()
-                    log.info(f"Successfully clicked 'Tidak' (reject) button to close popup{id_log}")
-                    
-                    # Small delay to ensure popup closes
-                    import time
-                    time.sleep(0.5)
-                    
-                    return True
-                    
-                except TimeoutException:
-                    log.warning(f"_check_for_popup{id_log}: Reject button not found or not clickable within timeout")
-                    
-                    # Try alternative selector using XPath
+                    if popup is True:
+                        log.info(f"_check_for_popup{id_log}: Stop requested while waiting for popup")
+                        return False
+                
+                    # Verify the popup is actually displayed
+                    if not popup.is_displayed():
+                        log.debug(f"_check_for_popup{id_log}: Popup element found but not displayed")
+                        return False
+                
+                    log.info(f"Confirmation dialog detected{id_log} - NIK/NPWP not registered")
+                
+                    # Try to find and click the reject button
                     try:
-                        reject_button_alt = self.driver.find_element(
-                            By.XPATH,
-                            "//button[contains(@class, 'p-confirm-dialog-reject')]"
+                        # Wait for the reject button to be clickable
+                        reject_button = WebDriverWait(self.driver, 2).until(
+                            EC.element_to_be_clickable((
+                                By.CSS_SELECTOR,
+                                "button.p-confirm-dialog-reject"
+                            ))
                         )
-                        reject_button_alt.click()
-                        log.info(f"Successfully clicked reject button using alternative XPath selector{id_log}")
-                        
+                    
+                        reject_button.click()
+                        log.info(f"Successfully clicked 'Tidak' (reject) button to close popup{id_log}")
+                    
+                        # Small delay to ensure popup closes
                         import time
                         time.sleep(0.5)
-                        
+                    
                         return True
+                    
+                    except TimeoutException:
+                        log.warning(f"_check_for_popup{id_log}: Reject button not found or not clickable within timeout")
+                    
+                        # Try alternative selector using XPath
+                        try:
+                            reject_button_alt = self.driver.find_element(
+                                By.XPATH,
+                                "//button[contains(@class, 'p-confirm-dialog-reject')]"
+                            )
+                            reject_button_alt.click()
+                            log.info(f"Successfully clicked reject button using alternative XPath selector{id_log}")
+                        
+                            import time
+                            time.sleep(0.5)
+                        
+                            return True
+                        
+                        except NoSuchElementException:
+                            log.error(f"_check_for_popup{id_log}: Reject button not found with alternative selector")
+                            # Popup detected but couldn't close it - still return True as popup was found
+                            return True
+                        
+                        except Exception as e:
+                            log.error(f"_check_for_popup{id_log}: Error clicking reject button with alternative selector: {e}")
+                            # Popup detected but couldn't close it - still return True as popup was found
+                            return True
+                        
+                    except ElementClickInterceptedException:
+                        log.warning(f"_check_for_popup{id_log}: Reject button click was intercepted, trying JavaScript click")
+                    
+                        # Try clicking using JavaScript as fallback
+                        try:
+                            reject_button = self.driver.find_element(
+                                By.CSS_SELECTOR,
+                                "button.p-confirm-dialog-reject"
+                            )
+                            self.driver.execute_script("arguments[0].click();", reject_button)
+                            log.info(f"Successfully clicked reject button using JavaScript{id_log}")
+                        
+                            import time
+                            time.sleep(0.5)
+                        
+                            return True
+                        
+                        except Exception as e:
+                            log.error(f"_check_for_popup{id_log}: Error clicking reject button with JavaScript: {e}")
+                            # Popup detected but couldn't close it - still return True as popup was found
+                            return True
                         
                     except NoSuchElementException:
-                        log.error(f"_check_for_popup{id_log}: Reject button not found with alternative selector")
+                        log.error(f"_check_for_popup{id_log}: Popup found but reject button element not found")
                         # Popup detected but couldn't close it - still return True as popup was found
                         return True
-                        
+                    
                     except Exception as e:
-                        log.error(f"_check_for_popup{id_log}: Error clicking reject button with alternative selector: {e}")
+                        log.error(f"_check_for_popup{id_log}: Error handling reject button: {e}")
                         # Popup detected but couldn't close it - still return True as popup was found
                         return True
-                        
-                except ElementClickInterceptedException:
-                    log.warning(f"_check_for_popup{id_log}: Reject button click was intercepted, trying JavaScript click")
                     
-                    # Try clicking using JavaScript as fallback
-                    try:
-                        reject_button = self.driver.find_element(
-                            By.CSS_SELECTOR,
-                            "button.p-confirm-dialog-reject"
-                        )
-                        self.driver.execute_script("arguments[0].click();", reject_button)
-                        log.info(f"Successfully clicked reject button using JavaScript{id_log}")
-                        
-                        import time
-                        time.sleep(0.5)
-                        
-                        return True
-                        
-                    except Exception as e:
-                        log.error(f"_check_for_popup{id_log}: Error clicking reject button with JavaScript: {e}")
-                        # Popup detected but couldn't close it - still return True as popup was found
-                        return True
-                        
-                except NoSuchElementException:
-                    log.error(f"_check_for_popup{id_log}: Popup found but reject button element not found")
-                    # Popup detected but couldn't close it - still return True as popup was found
-                    return True
-                    
-                except Exception as e:
-                    log.error(f"_check_for_popup{id_log}: Error handling reject button: {e}")
-                    # Popup detected but couldn't close it - still return True as popup was found
-                    return True
-                    
-            except TimeoutException:
-                log.debug(f"No confirmation dialog found{id_log} within {timeout}s timeout")
-                return False
+                except TimeoutException:
+                    log.debug(f"No confirmation dialog found{id_log} within {timeout}s timeout")
+                    return False
                 
-            except NoSuchElementException:
-                log.debug(f"_check_for_popup{id_log}: Confirmation dialog element does not exist")
-                return False
+                except NoSuchElementException:
+                    log.debug(f"_check_for_popup{id_log}: Confirmation dialog element does not exist")
+                    return False
                 
         except Exception as e:
             log.error(f"_check_for_popup{id_log}: Unexpected error: {e}")
             return False
 
-    def _detect_and_refresh_stale_data(self, id_number: str, current_name: str, previous_name: str) -> Optional[str]:
+    def _sleep_unless_stopped(self, seconds: float, slice_seconds: float = 0.2) -> bool:
         """
-        Detect when Name field has stale data and refresh it.
-        
-        This method detects stale data by checking if the current name matches the previous name
-        when it shouldn't (i.e., for different NIK/NPWP entries). When stale data is detected,
-        it implements a refresh mechanism by re-clearing and re-entering the NIK/NPWP
-        (Requirement 5.5).
-        
-        Stale Data Detection:
-        - Stale data occurs when the Name field contains the previous validation's name
-        - This happens when the website doesn't update the field properly
-        - Can be caused by timing issues, network delays, or website bugs
-        - Detected by comparing current_name with previous_name
-        
-        Refresh Mechanism (3-step process):
-        1. Re-clear the Name field
-           - Ensures field is completely empty
-           - Verifies clearing succeeded
-           
-        2. Re-clear and re-enter the NIK/NPWP input field
-           - Clears the input field
-           - Re-enters the NIK/NPWP value
-           - Simulates Tab key press to trigger validation
-           
-        3. Wait for Name field to change from stale value
-           - Uses _wait_for_name_field_change() with 10s timeout
-           - Verifies new value is different from stale value
-           - Returns new value if successful
-        
-        Why Refresh Works:
-        - Re-entering the NIK/NPWP triggers a fresh validation request
-        - Clearing fields first ensures clean state
-        - Waiting for change ensures we don't read stale data again
-        
-        Args:
-            id_number: The NIK/NPWP being validated
-            current_name: The current value in the Name field
-            previous_name: The name from the previous validation
-            
+        Sleep in short slices so a Stop request is honoured quickly.
+
         Returns:
-            Optional[str]: The refreshed name value if successful, None if refresh failed
-            
-        Example:
-            >>> # Stale data detected
-            >>> refreshed = self._detect_and_refresh_stale_data("1234567890123456", "John Doe", "John Doe")
-            >>> if refreshed and refreshed != "John Doe":
-            >>>     print(f"Refresh successful: {refreshed}")
-            >>> else:
-            >>>     print("Refresh failed - stale data persists")
+            bool: True if stop was requested (sleep cut short), False otherwise
         """
-        import time
+        remaining = seconds
+        while True:
+            if self.is_stop_requested():
+                return True
+            if remaining <= 0:
+                return False
+            step = min(slice_seconds, remaining)
+            time.sleep(step)
+            remaining -= step
+
+    def validate_id_on_website(self, id_number: str, previous_name: Optional[str] = None,
+                               max_retries: int = 2) -> tuple[str, Optional[str]]:
+        """
+        Validate NIK/NPWP on the CoreTax website, retrying transient failures.
+
+        Each attempt (see _validate_once): clear the Name and NIK/NPWP fields,
+        type the ID and press Tab, wait for a stable non-empty Name value, then
+        check for the CoreTax "not found" confirmation popup.
+
+        Args:
+            id_number: NIK or NPWP to validate (16 or 15 digits)
+            previous_name: Name of the previous valid entry (logging only; the
+                Name field is cleared before every input, so an identical name
+                is detected correctly)
+            max_retries: Maximum number of retry attempts (default: 2, total 3 attempts)
+
+        Returns:
+            tuple[str, Optional[str]]: (status, name) where status is
+                - "Valid": registered; name is the name shown by CoreTax
+                - "Invalid": CoreTax showed the "not found" popup
+                - "Error": no verdict (name timeout, field not found, exception,
+                  session problem) after all attempts
+                - "Stopped": stop was requested; the caller must leave the entry untouched
+        """
+        log.info(f"=== Starting validation for NIK/NPWP: {id_number} ===")
+        log.debug(f"Previous valid name: '{previous_name if previous_name else '(none)'}'")
+
+        for attempt in range(max_retries + 1):  # +1 because first attempt is not a retry
+            if self.is_stop_requested():
+                log.warning(f"Stop requested - validation of NIK/NPWP {id_number} aborted")
+                return ("Stopped", None)
+
+            if attempt > 0:
+                log.info(f"--- Retry attempt {attempt}/{max_retries} for NIK/NPWP: {id_number} ---")
+            else:
+                log.info(f"--- Initial validation attempt for NIK/NPWP: {id_number} ---")
+
+            try:
+                status, detail = self._validate_once(id_number)
+            except Exception as e:
+                status, detail = None, f"unexpected error: {type(e).__name__}: {e}"
+
+            if status is not None:
+                name_log = f" (Name: {detail})" if detail else ""
+                log.info(f"=== Validation complete for {id_number}: {status}{name_log} ===")
+                return (status, detail)
+
+            log.warning(f"Attempt {attempt + 1}/{max_retries + 1} failed for NIK/NPWP {id_number}: {detail}")
+            if attempt < max_retries and self._sleep_unless_stopped(1):
+                log.warning(f"Stop requested - validation of NIK/NPWP {id_number} aborted before retry")
+                return ("Stopped", None)
+
+        if self.is_stop_requested():
+            return ("Stopped", None)
+
+        log.error(f"=== Validation complete for {id_number}: ERROR after {max_retries + 1} attempts "
+                  f"(no verdict from CoreTax - not marked Invalid) ===")
+        return ("Error", None)
+
+    def _validate_once(self, id_number: str) -> tuple:
+        """
+        Perform a single validation attempt.
+
+        Returns:
+            tuple: ("Valid", name), ("Invalid", None) or ("Stopped", None) for a
+            definitive outcome, or (None, reason) when the attempt failed and may
+            be retried. Unexpected Selenium errors propagate to the caller.
+        """
         from selenium.webdriver.common.keys import Keys
+        from selenium.webdriver.common.action_chains import ActionChains
         from selenium.webdriver.support.ui import WebDriverWait
         from selenium.webdriver.support import expected_conditions as EC
         from selenium.webdriver.common.by import By
         from selenium.common.exceptions import TimeoutException
-        
-        # Check if we have stale data
-        if not previous_name or not current_name:
-            log.debug("_detect_and_refresh_stale_data: No stale data - previous or current name is empty")
-            return current_name
-        
-        if current_name != previous_name:
-            log.debug(f"_detect_and_refresh_stale_data: No stale data - names are different ('{current_name}' != '{previous_name}')")
-            return current_name
-        
-        # Stale data detected - names match when they shouldn't
-        log.warning(f"_detect_and_refresh_stale_data: STALE DATA DETECTED for NIK/NPWP {id_number}")
-        log.warning(f"Current name '{current_name}' matches previous name '{previous_name}' - this indicates the field was not updated")
-        log.info("_detect_and_refresh_stale_data: Initiating refresh mechanism...")
-        
+
+        # Step 1: Clean state. Name detection relies on the Name field being
+        # empty before input, so any value that appears afterwards is the
+        # website's answer for this ID (even if equal to the previous name).
+        log.info("Step 1: Clearing Name and NIK/NPWP fields")
+        if not self._clear_all_fields():
+            return (None, "Name field could not be cleared (page not ready or session expired?)")
+
+        # Step 2: Fill the NIK/NPWP input field and press Tab
+        log.info(f"Step 2: Filling NIK/NPWP input field with: {id_number}")
         try:
-            # Step 1: Re-clear the Name field
-            log.info("_detect_and_refresh_stale_data: Step 1 - Re-clearing Name field")
-            clear_success = self._clear_name_field()
-            
-            if not clear_success:
-                log.error("_detect_and_refresh_stale_data: Failed to re-clear Name field during refresh")
-                return None
-            
-            log.info("_detect_and_refresh_stale_data: Name field successfully re-cleared")
-            
-            # Step 2: Re-clear and re-enter the NIK/NPWP input field
-            log.info(f"_detect_and_refresh_stale_data: Step 2 - Re-entering NIK/NPWP: {id_number}")
-            
-            try:
-                input_field = WebDriverWait(self.driver, 10).until(
+            with self.no_implicit_wait():
+                input_field = WebDriverWait(self.driver, random.randint(2, 5)).until(
                     EC.presence_of_element_located((By.ID, "input-TaxIdentificationNumber"))
                 )
-                
-                # Clear the input field
-                input_field.clear()
-                log.debug("_detect_and_refresh_stale_data: NIK/NPWP input field cleared")
-                
-                # Small delay to ensure clearing is complete
-                time.sleep(0.5)
-                
-                # Re-enter the NIK/NPWP
-                input_field.send_keys(id_number)
-                log.info(f"_detect_and_refresh_stale_data: Re-entered NIK/NPWP: {id_number}")
-                
-                # Simulate Tab key press to trigger validation
-                input_field.send_keys(Keys.TAB)
-                log.debug("_detect_and_refresh_stale_data: Simulated Tab key press to trigger validation")
-                
-            except TimeoutException:
-                log.error("_detect_and_refresh_stale_data: Timeout waiting for NIK/NPWP input field during refresh")
-                return None
-            except Exception as e:
-                log.error(f"_detect_and_refresh_stale_data: Error re-entering NIK/NPWP during refresh: {e}")
-                return None
-            
-            # Step 3: Wait for the Name field to change from the stale value
-            log.info("_detect_and_refresh_stale_data: Step 3 - Waiting for Name field to update with fresh data")
-            refreshed_name = self._wait_for_name_field_change(previous_name, timeout=10)
-            
-            if refreshed_name:
-                # Verify the refreshed name is actually different
-                if refreshed_name == previous_name:
-                    log.error(f"_detect_and_refresh_stale_data: Refresh failed - Name field still contains stale value '{refreshed_name}'")
-                    log.error("_detect_and_refresh_stale_data: This may indicate a deeper issue with the website or field state")
-                    return None
-                else:
-                    log.info(f"_detect_and_refresh_stale_data: SUCCESS - Name field refreshed with new value: '{refreshed_name}'")
-                    log.info(f"_detect_and_refresh_stale_data: Stale value '{previous_name}' replaced with '{refreshed_name}'")
-                    return refreshed_name
-            else:
-                log.error("_detect_and_refresh_stale_data: Refresh failed - Name field did not update within timeout")
-                return None
-                
-        except Exception as e:
-            log.error(f"_detect_and_refresh_stale_data: Unexpected error during refresh: {e}")
-            return None
+        except TimeoutException:
+            return (None, "NIK/NPWP input field not found")
 
-    def validate_id_on_website(self, id_number: str, previous_name: str = None, max_retries: int = 2) -> tuple:
-        """
-        Validate NIK/NPWP on CoreTax website with improved logic and retry mechanism.
-        
-        This method implements a robust validation workflow with comprehensive error handling,
-        retry logic, and stale data detection to ensure accurate validation results.
-        
-        Validation Workflow (per attempt):
-        =====================================
-        Step 1: Clear Name field
-            - Ensures field is empty before validation
-            - Prevents stale data from previous validations
-            - Logs previous value before clearing
-            - Requirement 1.1
-            
-        Step 2: Fill NIK/NPWP input field
-            - Clears and fills the input field
-            - Simulates Tab key press to trigger validation
-            - Handles timeout and element not found errors
-            
-        Step 3: Wait for Name field to change
-            - Uses explicit wait mechanism (no fixed sleeps)
-            - Waits for field value to change from previous value
-            - Handles disabled/readonly fields
-            - Synchronizes with website field updates
-            - Requirements 1.2, 3.1, 3.3, 5.3
-            
-        Step 4: Check for popup dialog
-            - Detects confirmation dialog for invalid entries
-            - Clicks reject button to close popup
-            - Requirements 2.1, 2.2
-            
-        Step 5: Apply priority logic
-            - Popup detection overrides filled Name field
-            - If popup appears, entry is INVALID (even if Name field filled)
-            - Prevents false positives from stale data
-            - Requirement 2.4
-            
-        Step 6: Check Name field update
-            - If Name field updated with new value: VALID
-            - If Name field matches previous value: STALE DATA
-            - If Name field didn't update: TIMEOUT
-            
-        Step 6a: Handle stale data (if detected)
-            - Attempts to refresh by re-clearing and re-entering
-            - Verifies refreshed value is different
-            - Requirement 5.5
-        
-        Retry Mechanism:
-        ================
-        - Maximum attempts: max_retries + 1 (default: 3 total attempts)
-        - Retry triggers:
-            * Field clearing failed
-            * Input field not found or error filling
-            * Name field didn't update within timeout
-            * Stale data refresh failed
-            * Unexpected errors
-        - Between retries: 1 second delay
-        - Retry logging: Logs attempt number and reason
-        - Requirement 1.4
-        
-        Why Retry Logic is Important:
-        - Network delays can cause transient failures
-        - Website may be slow to respond
-        - Fields may be temporarily disabled
-        - Retry gives the system another chance to succeed
-        - Most failures are transient and resolve on retry
-        
-        Priority Logic:
-        ===============
-        1. Popup detected → INVALID (highest priority)
-        2. Name field filled with new value → VALID
-        3. Name field has stale data → Attempt refresh
-        4. Name field didn't update → Retry or INVALID
-        
-        Comprehensive Logging:
-        ======================
-        - Logs start of validation with NIK/NPWP and previous name
-        - Logs each step of the workflow
-        - Logs retry attempts with reason
-        - Logs final result with reason
-        - Requirements 4.1, 4.2, 4.3, 4.4, 4.5
+        try:
+            input_field.clear()
+        except Exception as clear_e:
+            log.warning(f"Failed to clear input field using clear(), trying CTRL+A + BACKSPACE: {clear_e}")
+            input_field.send_keys(Keys.CONTROL + "a")
+            input_field.send_keys(Keys.BACKSPACE)
 
-        Args:
-            id_number: NIK or NPWP to validate (16 or 15 digits)
-            previous_name: Name from previous validation to detect stale data (optional)
-            max_retries: Maximum number of retry attempts (default: 2, total 3 attempts)
+        # Small delay before typing using configurable input_delay (Requirement 3.3)
+        if self._sleep_unless_stopped(self.timing_config.get_input_delay()):
+            return ("Stopped", None)
 
-        Returns:
-            tuple: (is_valid: bool, name: str or None)
-                - is_valid: True if NIK/NPWP is valid and registered in CoreTax
-                - name: The retrieved name if valid, None if invalid
-                
-        Examples:
-            >>> # Valid NIK/NPWP
-            >>> is_valid, name = self.validate_id_on_website("1234567890123456")
-            >>> if is_valid:
-            >>>     print(f"Valid: {name}")
-            
-            >>> # Invalid NIK/NPWP (popup appears)
-            >>> is_valid, name = self.validate_id_on_website("9999999999999999")
-            >>> if not is_valid:
-            >>>     print("Invalid: Not registered")
-            
-            >>> # With previous name for stale data detection
-            >>> is_valid, name = self.validate_id_on_website("1234567890123456", previous_name="John Doe")
-        """
-        import time
-        from selenium.webdriver.common.keys import Keys
-        from selenium.webdriver.support.ui import WebDriverWait
-        from selenium.webdriver.support import expected_conditions as EC
-        from selenium.webdriver.common.by import By
-        from selenium.common.exceptions import TimeoutException, NoSuchElementException
-        
-        log.info(f"=== Starting validation for NIK/NPWP: {id_number} ===")
-        log.info(f"Previous name value: '{previous_name if previous_name else '(none)'}'")
-        log.info(f"Max retries configured: {max_retries}")
-        
-        # ============================================================================
-        # RETRY LOOP: Attempts validation up to (max_retries + 1) times
-        # ============================================================================
-        # The retry mechanism handles transient failures such as:
-        # - Network delays causing timeouts
-        # - Fields temporarily disabled or not ready
-        # - Website slow to respond
-        # - Stale data that needs refreshing
-        #
-        # Each iteration is a complete validation attempt from start to finish.
-        # If an attempt fails, we wait 1 second and try again (up to max_retries times).
-        # ============================================================================
-        for attempt in range(max_retries + 1):  # +1 because first attempt is not a retry
-            try:
-                # Log retry attempt
-                if attempt > 0:
-                    log.info(f"--- Retry attempt {attempt}/{max_retries} for NIK/NPWP: {id_number} ---")
-                    log.info(f"Retry reason: Previous attempt failed or timed out for NIK/NPWP {id_number}")
-                else:
-                    log.info(f"--- Initial validation attempt for NIK/NPWP: {id_number} ---")
-                
-                # The previous_name parameter is passed from the execute() loop
-                # and contains the name from the previous validation (or empty for first validation)
-                # We use this as the baseline to detect when the Name field changes
-                # after we enter the new NIK/NPWP
-                log.info(f"Step 1: Using previous name for change detection: '{previous_name}'")
-                stored_previous_name = previous_name
+        input_field.send_keys(id_number)
+        log.info(f"Successfully filled NIK/NPWP input field: {id_number}")
 
-                
-                # Step 2: Fill the NIK/NPWP input field
-                log.info(f"Step 2: Filling NIK/NPWP input field with: {id_number}")
-                try:
-                    # Wait for input field with optimized timeout (2-5 seconds)
-                    input_field = WebDriverWait(self.driver, random.randint(2, 5)).until(
-                        EC.presence_of_element_located((By.ID, "input-TaxIdentificationNumber"))
-                    )
-                    
-                    # Clear and fill the field
-                    try:
-                        input_field.clear()
-                    except Exception as clear_e:
-                        log.warning(f"Failed to clear input field using clear(), trying CTRL+A + BACKSPACE: {clear_e}")
-                        input_field.send_keys(Keys.CONTROL + "a")
-                        input_field.send_keys(Keys.BACKSPACE)
-                    
-                    # Small delay before typing using configurable input_delay (Requirement 3.3)
-                    input_delay_before = self.timing_config.get_input_delay()
-                    log.debug(f"validate_id_on_website: Using input_delay before typing: {input_delay_before:.2f}s")
-                    time.sleep(input_delay_before)
-                    
-                    # Type the ID number
-                    input_field.send_keys(id_number)
-                    log.info(f"Successfully filled NIK/NPWP input field: {id_number}")
-                    
-                    # Small delay before Tab using configurable input_delay (Requirement 3.4)
-                    input_delay_after = self.timing_config.get_input_delay()
-                    log.debug(f"validate_id_on_website: Using input_delay before Tab: {input_delay_after:.2f}s")
-                    time.sleep(input_delay_after)
-                    
-                    # Simulate Tab key press to trigger validation
-                    # Use ActionChains for more reliable TAB simulation
-                    from selenium.webdriver.common.action_chains import ActionChains
-                    try:
-                        ActionChains(self.driver).send_keys(Keys.TAB).perform()
-                        log.info("Simulated Tab key press using ActionChains to trigger validation")
-                    except Exception as tab_e:
-                        log.warning(f"ActionChains TAB failed, using fallback: {tab_e}")
-                        input_field.send_keys(Keys.TAB)
-                        log.info("Simulated Tab key press using fallback method")
-                    
-                except TimeoutException:
-                    log.error(f"Timeout waiting for NIK/NPWP input field on attempt {attempt + 1}")
-                    if attempt < max_retries:
-                        log.info(f"Will retry on next attempt")
-                        time.sleep(1)
-                        continue
-                    else:
-                        log.error(f"Failed to find input field after {max_retries + 1} attempts - marking as invalid")
-                        log.info(f"=== Validation complete for {id_number}: INVALID (input field not found) ===")
-                        return (False, None)
-                except Exception as e:
-                    log.error(f"Error filling NIK/NPWP input field on attempt {attempt + 1}: {e}")
-                    if attempt < max_retries:
-                        log.info(f"Will retry on next attempt")
-                        time.sleep(1)
-                        continue
-                    else:
-                        log.error(f"Failed to fill input field after {max_retries + 1} attempts - marking as invalid")
-                        log.info(f"=== Validation complete for {id_number}: INVALID (input field error) ===")
-                        return (False, None)
-                
-                # Step 3: Wait for the Name field to change from its previous value
-                log.info(f"Step 3: Waiting for Name field to change from previous value for NIK/NPWP {id_number}")
-                # Use configurable timeout from timing_config (Requirement 1.3)
-                new_name = self._wait_for_name_field_change(stored_previous_name, id_number=id_number)
-                
-                # Step 4: Check for popup (this takes priority over filled field)
-                log.info(f"Step 4: Checking for confirmation dialog popup for NIK/NPWP {id_number}")
-                # Use configurable timeout from timing_config (Requirement 4.2)
-                popup_detected = self._check_for_popup(id_number=id_number)
-                
-                # ====================================================================
-                # Step 5: PRIORITY LOGIC - Popup detection overrides filled field
-                # ====================================================================
-                # This is critical for preventing false positives from stale data.
-                # If a popup appears, the entry is INVALID regardless of Name field.
-                #
-                # Why this matters:
-                # - Sometimes the Name field may contain stale data from previous validation
-                # - The popup is the authoritative indicator of invalid entry
-                # - Popup = "NIK/NPWP not registered in system"
-                # - This prevents us from incorrectly marking invalid entries as valid
-                # ====================================================================
-                if popup_detected:
-                    log.info(f"Popup detected for NIK/NPWP {id_number} - INVALID (not registered in system)")
-                    log.info(f"Priority logic: Popup detection overrides any Name field value for NIK/NPWP {id_number}")
-                    
-                    if new_name:
-                        log.warning(f"Name field was filled with '{new_name}' but popup appeared for NIK/NPWP {id_number} - treating as INVALID")
-                    
-                    log.info(f"=== Validation complete for {id_number}: INVALID (Reason: popup detected - not registered) ===")
-                    return (False, None)
-                
-                # ====================================================================
-                # Step 6: Check if Name field was updated with a new value
-                # ====================================================================
-                if new_name:
-                    log.info(f"Name field updated with new value for NIK/NPWP {id_number}: '{new_name}'")
-                    
-                    # ================================================================
-                    # Step 6a: STALE DATA DETECTION AND REFRESH
-                    # ================================================================
-                    # Stale data occurs when the Name field contains the previous
-                    # validation's name instead of updating with the new NIK/NPWP's name.
-                    #
-                    # Detection: Compare new_name with stored_previous_name
-                    # - If they match, the field didn't update properly
-                    # - This shouldn't happen after clearing, but can occur due to:
-                    #   * Website caching issues
-                    #   * Timing problems
-                    #   * Network delays
-                    #
-                    # Refresh mechanism: Re-clear and re-enter to force update
-                    # ================================================================
-                    if stored_previous_name and new_name == stored_previous_name:
-                        log.warning(f"Name field value '{new_name}' matches previous value for NIK/NPWP {id_number} - STALE DATA DETECTED")
-                        log.warning(f"This should not happen after clearing, but detected anyway for NIK/NPWP {id_number}")
-                        
-                        # Attempt to refresh the stale data
-                        log.info(f"Attempting to refresh stale data for NIK/NPWP: {id_number}")
-                        refreshed_name = self._detect_and_refresh_stale_data(id_number, new_name, stored_previous_name)
-                        
-                        if refreshed_name and refreshed_name != stored_previous_name:
-                            # Refresh successful - we got a new name
-                            log.info(f"Stale data refresh SUCCESSFUL for NIK/NPWP {id_number} - New name: '{refreshed_name}'")
-                            log.info(f"NIK/NPWP {id_number} is VALID - Name: '{refreshed_name}'")
-                            log.info(f"=== Validation complete for {id_number}: VALID (after stale data refresh) ===")
-                            return (True, refreshed_name)
-                        else:
-                            # Refresh failed
-                            log.error(f"Stale data refresh FAILED for NIK/NPWP: {id_number}")
-                            
-                            # If we have retries left, try the entire validation again
-                            if attempt < max_retries:
-                                log.info(f"Will retry entire validation for NIK/NPWP {id_number} (attempt {attempt + 2}/{max_retries + 1})")
-                                time.sleep(1)
-                                continue
-                            else:
-                                log.error(f"Stale data persists after {max_retries + 1} attempts and refresh for NIK/NPWP {id_number} - marking as invalid")
-                                log.info(f"=== Validation complete for {id_number}: INVALID (Reason: stale data could not be refreshed) ===")
-                                return (False, None)
-                    
-                    # Name field filled with new value and no popup - this is VALID
-                    log.info(f"NIK/NPWP {id_number} is VALID - Name: '{new_name}'")
-                    log.info(f"=== Validation complete for {id_number}: VALID (Name: {new_name}) ===")
-                    return (True, new_name)
-                
-                else:
-                    # Name field did not update within timeout
-                    log.warning(f"Name field did not update within timeout on attempt {attempt + 1} for NIK/NPWP {id_number}")
-                    
-                    # If we have retries left, try again
-                    if attempt < max_retries:
-                        log.info(f"Will retry validation for NIK/NPWP {id_number} (attempt {attempt + 2}/{max_retries + 1})")
-                        time.sleep(1)
-                        continue
-                    else:
-                        log.error(f"Name field did not update after {max_retries + 1} attempts for NIK/NPWP {id_number} - marking as invalid")
-                        log.info(f"Reason: Timeout waiting for Name field to change for NIK/NPWP {id_number}")
-                        log.info(f"=== Validation complete for {id_number}: INVALID (Reason: timeout - field did not update) ===")
-                        return (False, None)
-                
-            except Exception as e:
-                log.error(f"Unexpected error during validation attempt {attempt + 1} for NIK/NPWP {id_number}: {e}")
-                
-                # If we have retries left, try again
-                if attempt < max_retries:
-                    log.info(f"Will retry after unexpected error for NIK/NPWP {id_number} (attempt {attempt + 2}/{max_retries + 1})")
-                    time.sleep(1)
-                    continue
-                else:
-                    log.error(f"Validation failed after {max_retries + 1} attempts due to errors for NIK/NPWP {id_number}")
-                    log.info(f"=== Validation complete for {id_number}: INVALID (Reason: unexpected error - {str(e)}) ===")
-                    return (False, None)
-        
-        # Should not reach here, but as a safety fallback
-        log.error(f"Validation loop completed without returning for NIK/NPWP {id_number} - marking as invalid")
-        log.info(f"=== Validation complete for {id_number}: INVALID (Reason: unknown - loop completed without return) ===")
-        return (False, None)
+        # Small delay before Tab using configurable input_delay (Requirement 3.4)
+        if self._sleep_unless_stopped(self.timing_config.get_input_delay()):
+            return ("Stopped", None)
+
+        try:
+            ActionChains(self.driver).send_keys(Keys.TAB).perform()
+            log.info("Simulated Tab key press using ActionChains to trigger validation")
+        except Exception as tab_e:
+            log.warning(f"ActionChains TAB failed, using fallback: {tab_e}")
+            input_field.send_keys(Keys.TAB)
+            log.info("Simulated Tab key press using fallback method")
+
+        # Step 3: Wait for a stable, non-empty Name value
+        log.info(f"Step 3: Waiting for Name field value for NIK/NPWP {id_number}")
+        new_name = self._wait_for_name_field_value(id_number=id_number)
+        if self.is_stop_requested():
+            return ("Stopped", None)
+
+        # Step 4: The "not found" popup is the only authoritative Invalid signal
+        # and takes priority over any Name field value (Requirement 2.4)
+        log.info(f"Step 4: Checking for confirmation dialog popup for NIK/NPWP {id_number}")
+        if self._check_for_popup(id_number=id_number):
+            if new_name:
+                log.warning(f"Name field showed '{new_name}' but popup appeared for NIK/NPWP {id_number} - treating as INVALID")
+            return ("Invalid", None)
+        if self.is_stop_requested():
+            return ("Stopped", None)
+
+        if new_name:
+            return ("Valid", new_name)
+
+        return (None, "no stable name within timeout and no 'not found' popup")
 
     @staticmethod
     def validate_nik(nik: str) -> bool:

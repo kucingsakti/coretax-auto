@@ -60,7 +60,7 @@ def _run_execute(monkeypatch, fake_driver, rows):
 
     def fake_validate(id_number, previous_name):
         calls.append(id_number)
-        return True, "NAMA"
+        return "Valid", "NAMA"
 
     monkeypatch.setattr(action, "validate_id_on_website", fake_validate)
     monkeypatch.setattr(action, "_clear_all_fields", lambda: True)
