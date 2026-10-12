@@ -13,7 +13,7 @@ proxy:
 
 # Browser settings
 browser:
-  version_main: 144  # Pin Chrome major version used by undetected-chromedriver
+  version_main: null  # kosong = deteksi otomatis
   headless: false  # Set to true to run browser in background
   incognito: true  # Set to true to run browser in incognito mode
   timeout: 30000  # milliseconds

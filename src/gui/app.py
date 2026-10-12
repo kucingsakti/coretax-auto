@@ -22,7 +22,7 @@ from src.actions.get_data import GetDataAction
 from src.actions.get_detail_data import GetDetailDataAction
 from src.actions.offline_bulk_rename_pdf import OfflineBulkRenamePDFAction
 from src.core.browser_controller import BrowserController
-from src.core.config import config
+from src.core.config import config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
 from src.models.enums import ActionType, AppState, TaxType
 from src.utils.logger import log
@@ -1606,13 +1606,13 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.browser_version_main_entry = ctk.CTkEntry(
             form_frame,
             width=300,
-            placeholder_text="144",
+            placeholder_text="auto",
         )
         self.browser_version_main_entry.pack(anchor="w", pady=(0, 5))
 
         version_main_hint = ctk.CTkLabel(
             form_frame,
-            text="Kosongkan untuk kembali ke default 144",
+            text="Kosongkan untuk deteksi otomatis (auto)",
             font=ctk.CTkFont(size=10),
             text_color="gray",
         )
@@ -1663,12 +1663,11 @@ class CoreTaxAutoGUI(ctk.CTk):
                 self.account_menu.set(account_names[0])
                 self.load_account_details(account_names[0])
 
-            version_main = config.get("browser.version_main", 144)
-            if version_main in (None, ""):
-                version_main = 144
+            version_main = normalize_version_main(config.get("browser.version_main"))
 
             self.browser_version_main_entry.delete(0, "end")
-            self.browser_version_main_entry.insert(0, str(version_main))
+            if version_main is not None:
+                self.browser_version_main_entry.insert(0, str(version_main))
 
             self.add_log("Settings UI loaded with account data")
         except Exception as e:
@@ -1735,7 +1734,13 @@ class CoreTaxAutoGUI(ctk.CTk):
             username = self.username_entry.get().strip()
             password = self.password_entry.get().strip()
             version_main_raw = self.browser_version_main_entry.get().strip()
-            version_main_value = 144 if not version_main_raw else version_main_raw
+            if not version_main_raw:
+                version_main_value = None
+            elif version_main_raw.isascii() and version_main_raw.isdigit():
+                version_main_value = int(version_main_raw)
+            else:
+                self.notifications.error("Versi Chrome harus angka atau kosong (auto)")
+                return
 
             # Update memory config
             config.set("coretax.selected_account", current_account_name)

@@ -1,11 +1,36 @@
 """Configuration management"""
 
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import yaml
 
 from src.utils.logger import log
+
+
+def normalize_version_main(value: Any) -> Optional[int]:
+    """Normalize browser.version_main to an int, or None for auto-detect.
+
+    None, "" and "auto" (any case) mean auto-detect. Numeric values (int,
+    whole float, numeric string) become int. Anything else logs a warning
+    and falls back to auto-detect (None).
+    """
+    if value is None or isinstance(value, bool):
+        if value is not None:
+            log.warning(f"Invalid browser.version_main {value!r}, using auto-detect")
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text == "" or text.lower() == "auto":
+            return None
+        if text.isascii() and text.isdigit() and int(text) > 0:
+            return int(text)
+    elif isinstance(value, int) and value > 0:
+        return value
+    elif isinstance(value, float) and value.is_integer() and value > 0:
+        return int(value)
+    log.warning(f"Invalid browser.version_main {value!r}, using auto-detect")
+    return None
 
 
 class Config:
@@ -66,11 +91,20 @@ class Config:
 
             # Merge loaded config into existing defaults
             self._recursive_update(self._config, loaded_config)
+            self._normalize_browser_version()
 
             log.info(f"Configuration loaded from {path}")
         except Exception as e:
             log.error(f"Error loading config: {e}")
             # Defaults are already loaded, so we're safe
+
+    def _normalize_browser_version(self):
+        """Coerce legacy browser.version_main values (e.g. '144', '') to int/None"""
+        browser = self._config.get("browser")
+        if isinstance(browser, dict):
+            browser["version_main"] = normalize_version_main(
+                browser.get("version_main")
+            )
 
     def _recursive_update(self, d, u):
         """Recursive dictionary update"""
@@ -94,7 +128,7 @@ class Config:
                 "timeout": 30000,
                 "download_path": "./data",
                 "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "version_main": 144,
+                "version_main": None,  # None = auto-detect by undetected-chromedriver
             },
             "app": {"log_level": "INFO", "theme": "blue", "appearance": "dark"},
             "update": {

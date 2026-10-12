@@ -20,9 +20,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from seleniumwire import webdriver
 
-from src.core.config import config
+from src.core.config import config, normalize_version_main
 from src.core.proxy_manager import ProxyManager
-from src.core.config import config
 from src.core.proxy_manager import ProxyManager
 from src.utils.logger import log
 
@@ -189,7 +188,7 @@ class BrowserController:
             
             # Configure undetected_chromedriver to not spawn subprocess
             # This prevents the exe from opening new windows
-            version_main = config.get("browser.version_main")
+            version_main = normalize_version_main(config.get("browser.version_main"))
             if version_main:
                 log.info(f"Using pinned Chrome version: {version_main}")
 
@@ -239,7 +238,7 @@ class BrowserController:
                 basic_options.add_argument("--incognito")
 
             # CRITICAL: use_subprocess=False prevents new window spawn in PyInstaller
-            version_main = config.get("browser.version_main")
+            version_main = normalize_version_main(config.get("browser.version_main"))
             if version_main:
                log.info(f"Using pinned Chrome version for minimal launch: {version_main}")
 
