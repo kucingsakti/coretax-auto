@@ -1,5 +1,6 @@
 """GUI Application using CustomTkinter"""
 
+import os
 import threading
 import tkinter as tk
 import xml.etree.ElementTree as ET
@@ -2739,7 +2740,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         Starts the download and update process with progress visualization.
         """
         self.add_log("Starting update process...")
-        self.update_btn.configure(text="⬇ Downloading...")
+        self.update_btn.configure(state="disabled", text="⬇ Downloading...")
 
         # Repurpose the progress bar
         self.progress_bar.set(0)
@@ -2773,18 +2774,22 @@ class CoreTaxAutoGUI(ctk.CTk):
                     lambda: self.progress_label.configure(text="Installing update..."),
                 )
 
-                # Perform update (this will restart the app)
-                updater.perform_update(local_path)
+                # Perform update (installer script restarts the app)
+                if updater.perform_update(local_path):
+                    self.after(0, self._shutdown_for_update)
+                    return
+                raise RuntimeError("Gagal menjalankan installer update")
 
             except Exception as e:
                 log.error(f"Update failed: {e}")
-                self.after(0, lambda: self.add_log(f"Update failed: {e}"))
+                msg = str(e)
+                self.after(0, lambda m=msg: self.add_log(f"Update failed: {m}"))
                 from tkinter import messagebox
 
                 self.after(
                     0,
-                    lambda: messagebox.showerror(
-                        "Update Failed", f"Failed to perform update: {str(e)}"
+                    lambda m=msg: messagebox.showerror(
+                        "Update Failed", f"Failed to perform update: {m}"
                     ),
                 )
                 self.after(
@@ -2799,6 +2804,17 @@ class CoreTaxAutoGUI(ctk.CTk):
                 self.after(0, lambda: self.progress_bar.set(0))
 
         threading.Thread(target=update_thread, daemon=True).start()
+
+    def _shutdown_for_update(self) -> None:
+        """Close the app so the update script can replace files (UI thread)."""
+        log.info("Shutting down for update...")
+        try:
+            if self.browser_controller:
+                self.browser_controller.close()
+        except Exception as e:
+            log.warning(f"Failed closing browser before update: {e}")
+        self.destroy()
+        os._exit(0)
 
     def on_closing(self):
         """Handle window closing"""

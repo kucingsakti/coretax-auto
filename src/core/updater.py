@@ -5,6 +5,8 @@ import re
 import shutil
 import tempfile
 import time
+import hashlib
+import zipfile
 import requests
 from pathlib import Path
 from packaging import version
@@ -33,6 +35,23 @@ def _get_base_dir():
         return Path(__file__).parent.parent.parent
 
 
+def safe_extract_zip(zip_path: Path, dest: Path) -> None:
+    """Extract a zip, rejecting absolute paths and path traversal."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    with zipfile.ZipFile(zip_path) as zf:
+        for name in zf.namelist():
+            norm = name.replace("\\", "/")
+            parts = norm.split("/")
+            if norm.startswith("/") or (len(norm) > 1 and norm[1] == ":") or ".." in parts:
+                raise ValueError(f"Zip berisi path tidak aman: {name}")
+            target = (dest / norm).resolve()
+            if target != dest_resolved and dest_resolved not in target.parents:
+                raise ValueError(f"Zip berisi path di luar tujuan: {name}")
+        zf.extractall(dest)
+
+
 class Updater:
     """Handles application updates for both development and frozen executable environments"""
 
@@ -54,6 +73,7 @@ class Updater:
         self.temp_dir.mkdir(parents=True, exist_ok=True)
         self.is_frozen = _is_frozen()
         self.base_dir = _get_base_dir()
+        self.expected_sha256 = None
         
         log.info(f"Updater initialized - Frozen: {self.is_frozen}, Base: {self.base_dir}")
 
@@ -142,10 +162,12 @@ class Updater:
         try:
             latest_ver_str = data.get("version")
             download_url = data.get("url")
-            
+            self.expected_sha256 = None
+
             if latest_ver_str and download_url:
                 latest_ver = version.parse(latest_ver_str)
                 if latest_ver > self.current_version:
+                    self.expected_sha256 = data.get("sha256") or None
                     return True, str(latest_ver), download_url
                     
         except Exception:
@@ -158,6 +180,7 @@ class Updater:
         Check for updates in local/network directory.
         Returns tuple: (update_available: bool, latest_version: str, file_path: Path)
         """
+        self.expected_sha256 = None
         try:
             if not self.update_dir or not self.update_dir.exists():
                 log.warning(f"Update directory not found: {self.update_dir}")
@@ -256,6 +279,14 @@ class Updater:
                         if progress_callback:
                             progress_callback(copied, file_size)
 
+            if self.expected_sha256:
+                h = hashlib.sha256()
+                with open(local_path, 'rb') as f:
+                    for block in iter(lambda: f.read(1024 * 1024), b''):
+                        h.update(block)
+                if h.hexdigest().lower() != self.expected_sha256.lower():
+                    raise ValueError("Checksum update tidak cocok")
+
             log.info("Download completed successfully")
             return local_path
 
@@ -268,24 +299,17 @@ class Updater:
                     pass
             raise
 
-    def create_update_script(self, zip_path: Path, restart=True):
+    def create_update_script(self, staging_dir: Path, restart: bool = True) -> Path:
         """
-        Creates a temporary batch script to perform the update.
-        Supports both development environment and frozen executable.
+        Writes the update batch script (outside the staging dir) that copies the
+        staged files over the install dir without touching user data.
         """
         base_dir = self.base_dir
-        script_path = base_dir / "update_installer.bat"
+        script_path = self.temp_dir / "update_installer.bat"
         pid = os.getpid()
-
-        # Determine the executable name for restart
         restart_cmd = self._get_restart_command(base_dir)
 
         log.info(f"Creating update script - Base: {base_dir}, Restart: {restart_cmd}")
-
-        # Batch script to:
-        # 1. Wait/Kill current process
-        # 2. Extract zip to base_dir
-        # 3. Restart application
 
         bat_content = f"""@echo off
 title CoreTax Auto Updater
@@ -293,104 +317,81 @@ echo ============================================
 echo CoreTax Auto - Update Installer
 echo ============================================
 echo.
-echo Waiting for application to close...
+echo Menunggu aplikasi ditutup...
 timeout /t 2 /nobreak >nul
-taskkill /PID {pid} /F >nul 2>&1
+taskkill /PID {pid} /F /T >nul 2>&1
+timeout /t 1 /nobreak >nul
 
 echo.
-echo Updating CoreTax Auto...
-echo Source: "{zip_path}"
-echo Destination: "{base_dir}"
-echo.
+echo Memperbarui CoreTax Auto...
+robocopy "{staging_dir}" "{base_dir}" /E /XD data logs venv /XF settings.yaml /NFL /NDL /NJH /NJS /NP
+if errorlevel 8 goto :failed
 
-REM Try PowerShell first (Windows 10+)
-powershell -Command "Expand-Archive -Path '{zip_path}' -DestinationPath '{base_dir}' -Force" 2>nul
-
-if %errorlevel% neq 0 (
-    echo PowerShell extraction failed, trying alternative method...
-    REM Fallback to tar (Windows 10 1803+)
-    tar -xf "{zip_path}" -C "{base_dir}" 2>nul
-    if %errorlevel% neq 0 (
-        echo.
-        echo Update Failed! Please extract manually.
-        echo File: {zip_path}
-        pause
-        exit /b %errorlevel%
-    )
-)
+rmdir /s /q "{staging_dir}" >nul 2>&1
 
 echo.
 echo ============================================
-echo Update Complete!
+echo Update selesai!
 echo ============================================
 timeout /t 2 /nobreak >nul
+cd /d "{base_dir}"
 """
         if restart and restart_cmd:
-            bat_content += f'\necho Restarting application...\n'
-            bat_content += f'start "" {restart_cmd}\n'
-
-        # Self-delete the batch file
-        bat_content += "\n(goto) 2>nul & del \"%~f0\""
-
-        with open(script_path, "w") as f:
+            bat_content += "echo Menjalankan ulang aplikasi...\n"
+            bat_content += f"start \"\" {restart_cmd}\n"
+        bat_content += "(goto) 2>nul & del \"%~f0\"\n"
+        bat_content += f"""
+:failed
+echo.
+echo Update GAGAL. Silakan ekstrak manual dari:
+echo {staging_dir}
+pause
+exit /b 1
+"""
+        with open(script_path, "w", encoding="mbcs") as f:
             f.write(bat_content)
 
         log.info(f"Update script created: {script_path}")
         return script_path
 
     def _get_restart_command(self, base_dir: Path) -> str:
-        """
-        Determine the correct command to restart the application.
-        Checks for various executable names in order of priority.
-        """
-        # Priority order for executables
-        exe_candidates = [
-            "CoreTaxAuto.exe",  # Main built executable
-            "CoreTaxAuto_Distribution_BAT.exe",
-            "main.exe",
-        ]
+        """Determine the command used to restart the application."""
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}"'
 
-        # Check for exe files first (frozen environment)
-        for exe_name in exe_candidates:
-            exe_path = base_dir / exe_name
-            if exe_path.exists():
-                log.info(f"Found executable for restart: {exe_path}")
-                return f'"{exe_path}"'
-
-        # Check for run.bat
         run_bat = base_dir / "run.bat"
         if run_bat.exists():
             log.info(f"Found run.bat for restart: {run_bat}")
             return f'"{run_bat}"'
 
-        # Fallback for development environment
         main_py = base_dir / "main.py"
         if main_py.exists():
-            python_exe = sys.executable
-            log.info(f"Using Python for restart: {python_exe} {main_py}")
-            return f'"{python_exe}" "{main_py}"'
+            return f'"{sys.executable}" "{main_py}"'
 
         log.warning("No restart command found")
         return ""
 
-    def perform_update(self, zip_path: Path):
+    def perform_update(self, zip_path: Path) -> bool:
         """
-        Executes the update process
+        Extracts the update to a staging dir and launches the installer script.
+        Returns True if the script was started (caller must then shut down the
+        app); False on failure. Never calls sys.exit.
         """
         try:
-            # zip_path should be the local path now
-            script_path = self.create_update_script(zip_path)
-            log.info(f"Starting update script: {script_path}")
+            staging = self.temp_dir / "staging"
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            safe_extract_zip(Path(zip_path), staging)
 
-            # Launch the batch script detached
+            script_path = self.create_update_script(staging)
+            log.info(f"Starting update script: {script_path}")
             subprocess.Popen(
                 [str(script_path)],
                 shell=True,
-                creationflags=subprocess.CREATE_NEW_CONSOLE
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
-
-            # Exit this application
-            sys.exit(0)
+            return True
         except Exception as e:
             log.error(f"Failed to start update: {e}")
-            raise
+            return False
