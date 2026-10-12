@@ -778,8 +778,9 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.after(0, lambda: self._update_xml_ui(results))
 
         except Exception as e:
-            self.after(0, lambda: self.notifications.error(f"Error parsing: {str(e)}"))
-            self.after(0, lambda: self.add_log(f"Error parsing: {str(e)}"))
+            msg = str(e)
+            self.after(0, lambda m=msg: self.notifications.error(f"Error parsing: {m}"))
+            self.after(0, lambda m=msg: self.add_log(f"Error parsing: {m}"))
         finally:
             self.after(
                 0,
@@ -1980,10 +1981,11 @@ class CoreTaxAutoGUI(ctk.CTk):
 
                 except Exception as e:
                     log.error(f"Error in import thread: {e}")
+                    msg = str(e)
                     self.after(
                         0,
-                        lambda: self.update_nik_npwp_status(
-                            f"Error: {str(e)}", "error"
+                        lambda m=msg: self.update_nik_npwp_status(
+                            f"Error: {m}", "error"
                         ),
                     )
 
@@ -2673,7 +2675,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     msg = f"New version {new_version} available!\n\nDo you want to update now?\nThe application will download the update and restart."
                     # Use after method to show message box in main thread to avoid issues
                     self.after(
-                        0, lambda: self._handle_update_response(updater, file_path, msg)
+                        0, lambda m=msg: self._handle_update_response(updater, file_path, m)
                     )
 
                     if silent:
@@ -2710,14 +2712,15 @@ class CoreTaxAutoGUI(ctk.CTk):
                     )
             except Exception as e:
                 log.error(f"Update check failed: {e}")
+                err_msg = str(e)
                 if not silent:
                     self.after(
                         0,
-                        lambda: messagebox.showerror(
-                            "Error", f"Update check failed: {e}"
+                        lambda m=err_msg: messagebox.showerror(
+                            "Error", f"Update check failed: {m}"
                         ),
                     )
-                    self.after(0, lambda: self.add_log(f"Update check failed: {e}"))
+                    self.after(0, lambda m=err_msg: self.add_log(f"Update check failed: {m}"))
                     self.after(
                         0,
                         lambda: self.update_btn.configure(
@@ -2726,7 +2729,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     )
                 else:
                     self.after(
-                        0, lambda: self.add_log(f"Silent update check failed: {e}")
+                        0, lambda m=err_msg: self.add_log(f"Silent update check failed: {m}")
                     )
 
         threading.Thread(target=check_thread, daemon=True).start()
