@@ -94,3 +94,65 @@ def test_filter_failure_returns_false(tmp_path, monkeypatch):
         TaxType.PAJAK_KELUARAN, driver, MagicMock(), masa_pajak_tahun="2025"
     )
     assert a._navigate_and_filter() is False
+
+
+def _capture(action):
+    msgs = []
+    action.set_progress_callback(lambda m, p=0: msgs.append(m))
+    return msgs
+
+
+def test_last_message_after_timeout_with_prior_file_is_error(action, tmp_path, monkeypatch):
+    downloaded = tmp_path / "dl.xlsx"
+    downloaded.write_bytes(b"x")
+    results = iter([downloaded, None])
+    monkeypatch.setattr(mod, "wait_for_new_file", lambda *a, **k: next(results))
+    action.navigate_next_page = lambda: True
+    msgs = _capture(action)
+    assert action.execute() is False
+    action.data_handler.merge_xlsx_files.assert_called_once()
+    assert "berhasil digabungkan" not in msgs[-1]
+    assert "ERROR" in msgs[-1]
+
+
+def test_last_message_on_stop_mentions_stop(action, tmp_path, monkeypatch):
+    downloaded = tmp_path / "dl.xlsx"
+    downloaded.write_bytes(b"x")
+    monkeypatch.setattr(mod, "wait_for_new_file", lambda *a, **k: downloaded)
+
+    def next_page():
+        action.set_stop_flag(True)
+        return True
+
+    action.navigate_next_page = next_page
+    msgs = _capture(action)
+    assert action.execute() is False
+    assert "berhasil digabungkan" not in msgs[-1]
+    assert "dihentikan" in msgs[-1].lower()
+
+
+def test_stop_during_download_not_reported_as_timeout(action, monkeypatch):
+    def stop_wait(*a, **k):
+        action.set_stop_flag(True)
+        return None
+
+    monkeypatch.setattr(mod, "wait_for_new_file", stop_wait)
+    msgs = _capture(action)
+    assert action.execute() is False
+    assert not any("Gagal mengunduh" in m for m in msgs)
+
+
+def test_merge_exception_does_not_mask_success(action, tmp_path, monkeypatch):
+    downloaded = tmp_path / "dl.xlsx"
+    downloaded.write_bytes(b"x")
+    monkeypatch.setattr(mod, "wait_for_new_file", lambda *a, **k: downloaded)
+    action.navigate_next_page = lambda: False
+
+    def boom():
+        raise RuntimeError("merge boom")
+
+    action._merge_files = boom
+    errors = []
+    monkeypatch.setattr(mod.log, "error", lambda m, *a, **k: errors.append(str(m)))
+    assert action._process_xml_monitoring_pages() is True
+    assert any("merge boom" in e for e in errors)

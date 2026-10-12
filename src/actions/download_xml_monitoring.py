@@ -343,6 +343,7 @@ class DownloadXMLMonitoringAction(BaseAction):
         is no next page). Any failure or Stop returns False. Downloaded files
         are merged in `finally`, including on failure or Stop.
         """
+        success = False
         try:
             page_number = 1
 
@@ -404,7 +405,8 @@ class DownloadXMLMonitoringAction(BaseAction):
 
                 # Download Excel from modal
                 if not self._download_excel_from_modal():
-                    self.update_progress("ERROR: Gagal mengunduh file Excel", 0)
+                    if not self.is_stop_requested():
+                        self.update_progress("ERROR: Gagal mengunduh file Excel", 0)
                     return False
 
                 # Close modal if still open
@@ -414,6 +416,7 @@ class DownloadXMLMonitoringAction(BaseAction):
                 has_next = self.navigate_next_page()
                 if not has_next:
                     log.info("No more pages to process")
+                    success = True
                     return True
 
                 page_number += 1
@@ -424,8 +427,24 @@ class DownloadXMLMonitoringAction(BaseAction):
             return False
         finally:
             if self.downloaded_files:
-                self.update_progress("Menggabungkan file Excel...", 90)
-                self._merge_files()
+                count = len(self.downloaded_files)
+                try:
+                    self.update_progress("Menggabungkan file Excel...", 90)
+                    self._merge_files()
+                except Exception as e:
+                    log.error(f"Error merging files: {e}")
+                if not success:
+                    # Keep the failure/stop status visible after the merge message
+                    if self.is_stop_requested():
+                        self.update_progress(
+                            f"Proses dihentikan, {count} file yang sudah diunduh digabungkan",
+                            0,
+                        )
+                    else:
+                        self.update_progress(
+                            f"ERROR: Proses gagal, {count} file yang sudah diunduh digabungkan",
+                            0,
+                        )
 
     def _wait_for_modal(self, timeout=120):
         """Wait for modal with header='Message Detail' to appear"""
@@ -611,7 +630,10 @@ class DownloadXMLMonitoringAction(BaseAction):
                         self.update_progress(f"File terunduh: {renamed_path.name}", 75)
                     return True
                 else:
-                    log.error("Timeout waiting for Excel download")
+                    if self.is_stop_requested():
+                        log.info("Download dibatalkan oleh user")
+                    else:
+                        log.error("Timeout waiting for Excel download")
                     return False
             else:
                 log.error("Excel export button not found in modal")
