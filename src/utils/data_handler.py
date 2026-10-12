@@ -7,6 +7,7 @@ from typing import Any, List, Dict
 import pandas as pd
 from src.utils.logger import log
 from src.core.config import config
+from src.utils.excel_io import read_excel_text
 
 
 class DataHandler:
@@ -197,7 +198,7 @@ class DataHandler:
             all_dfs = []
             for fp in file_paths:
                 try:
-                    df = pd.read_excel(fp)
+                    df = read_excel_text(fp)
                     all_dfs.append(df)
                 except Exception as e:
                     log.error(f"Error reading {fp} for merge: {e}")
@@ -211,7 +212,7 @@ class DataHandler:
 
             # Trim whitespace for all string columns
             for col in merged_df.columns:
-                if merged_df[col].dtype == object:
+                if pd.api.types.is_string_dtype(merged_df[col]):
                     merged_df[col] = merged_df[col].apply(
                         lambda value: value.strip() if isinstance(value, str) else value
                     )

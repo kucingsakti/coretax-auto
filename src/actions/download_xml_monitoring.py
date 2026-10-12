@@ -767,7 +767,8 @@ class DownloadXMLMonitoringAction(BaseAction):
             else:
                 prefix = "xml_monitoring"
 
-            output_filename = f"{prefix}_{today_str}_merged.xlsx"
+            merged_stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+            output_filename = f"{prefix}_{merged_stamp}_merged.xlsx"
             
             self.data_handler.merge_xlsx_files(self.downloaded_files, output_filename)
             self.update_progress(f"File berhasil digabungkan: {output_filename}", 100)

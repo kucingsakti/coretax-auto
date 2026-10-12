@@ -13,6 +13,7 @@ from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
+from src.utils.excel_io import read_excel_text, cell_to_text
 
 
 class CekImportCoreTaxAction(BaseAction):
@@ -131,10 +132,10 @@ class CekImportCoreTaxAction(BaseAction):
             if ext == '.xlsx':
                 try:
                     # User specified header is at row 3 (index 2)
-                    df = pd.read_excel(self.file_path, sheet_name='Faktur', header=2)
+                    df = read_excel_text(self.file_path, sheet_name='Faktur', header=2)
                 except ValueError:
                     log.warning("Sheet 'Faktur' not found, defaulting to first sheet")
-                    df = pd.read_excel(self.file_path, header=2)
+                    df = read_excel_text(self.file_path, header=2)
 
                 # Ensure 'Referensi' column exists
                 # We try to be flexible with column names
@@ -147,8 +148,8 @@ class CekImportCoreTaxAction(BaseAction):
                 # Convert to list of dicts
                 self.data = []
                 for _, row in df.iterrows():
-                    ref_val = str(row[ref_col]).strip()
-                    if ref_val and ref_val.lower() != 'nan':
+                    ref_val = cell_to_text(row[ref_col])
+                    if ref_val:
                         self.data.append({
                             'referensi': ref_val,
                             'status': 'Pending',

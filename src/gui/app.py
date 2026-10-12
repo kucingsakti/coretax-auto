@@ -25,6 +25,7 @@ from src.core.browser_controller import BrowserController
 from src.core.config import config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
 from src.models.enums import ActionType, AppState, TaxType
+from src.utils.excel_io import cell_to_text, read_excel_text
 from src.utils.logger import log
 from src.utils.xml_parser import parse_xml_errors
 
@@ -1215,21 +1216,21 @@ class CoreTaxAutoGUI(ctk.CTk):
                 if mode == "offline":
                     try:
                         # Offline mode: header is at row 1 (index 0)
-                        df = pd.read_excel(filepath, sheet_name="data", header=0)
+                        df = read_excel_text(filepath, sheet_name="data", header=0)
                     except ValueError:
                         self.notifications.warning(
                             "Sheet 'data' tidak ditemukan, mencoba sheet pertama..."
                         )
-                        df = pd.read_excel(filepath, header=0)
+                        df = read_excel_text(filepath, header=0)
                 else:
                     try:
                         # User specified header is at row 3 (index 2)
-                        df = pd.read_excel(filepath, sheet_name="Faktur", header=2)
+                        df = read_excel_text(filepath, sheet_name="Faktur", header=2)
                     except ValueError:
                         self.notifications.warning(
                             "Sheet 'Faktur' tidak ditemukan, mencoba sheet pertama..."
                         )
-                        df = pd.read_excel(filepath, header=2)
+                        df = read_excel_text(filepath, header=2)
 
                 ref_col = next(
                     (col for col in df.columns if "referensi" in str(col).lower()), None
@@ -1237,8 +1238,8 @@ class CoreTaxAutoGUI(ctk.CTk):
 
                 if ref_col:
                     for _, row in df.iterrows():
-                        ref_val = str(row[ref_col]).strip()
-                        if ref_val and ref_val.lower() != "nan":
+                        ref_val = cell_to_text(row[ref_col])
+                        if ref_val:
                             self.import_data.append(
                                 {
                                     "referensi": ref_val,
