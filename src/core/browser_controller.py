@@ -583,7 +583,7 @@ class BrowserController:
                     log.debug(f"Request intercepted: {url}")
 
                     # Store the response data for invoice list endpoints
-                    if "outputinvoice/list" in url or "inputinvoice/list" in url:
+                    if "invoice" in url and "/list" in url:
                         try:
                             body = None
                             if hasattr(response, "body"):
@@ -683,6 +683,7 @@ class BrowserController:
         count = len(self.network_responses)
         self.network_responses.clear()
         log.debug(f"Network responses cleared ({count} items removed)")
+        self.clear_request_history()
 
     def clear_request_history(self):
         """Clear Selenium Wire request history"""

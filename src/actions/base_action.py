@@ -88,6 +88,7 @@ class BaseAction(ABC):
             message: Progress message
             percentage: Progress percentage (0-100)
         """
+        percentage = max(0, min(100, percentage))
         log.info(f"Progress: {message} ({percentage}%)")
         if self.progress_callback:
             self.progress_callback(message, percentage)

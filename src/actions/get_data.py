@@ -72,6 +72,17 @@ class GetDataAction(BaseAction):
 
             self.update_progress("Mencari tabel data...", 10)
 
+            # Apply period filters first, so the table matches the requested period
+            if self.masa_pajak_tahun and not self._select_tahun_pajak():
+                log.error("Gagal memilih tahun pajak")
+                self.update_progress("ERROR: Gagal memilih tahun pajak", 0)
+                return False
+
+            if self.masa_pajak_bulan and not self._select_masa_pajak():
+                log.error("Gagal memilih masa pajak")
+                self.update_progress("ERROR: Gagal memilih masa pajak", 0)
+                return False
+
             # Wait for table to load
             table_selectors = [
                 "table.p-datatable-table",
@@ -92,23 +103,58 @@ class GetDataAction(BaseAction):
                 self.update_progress("ERROR: Tabel tidak ditemukan", 0)
                 return False
 
-            self.update_progress("Mengekstrak data dari tabel...", 40)
+            all_data = []
+            page_number = 1
+            max_pages = 999  # Safety limit
 
-            # Extract data from table
-            data = self.extract_table_data(table_selector)
+            while page_number <= max_pages:
+                if self.is_stop_requested():
+                    log.info("Stop requested, terminating extraction")
+                    self.update_progress("Proses dihentikan", 0)
+                    return False
+
+                self.update_progress(
+                    f"Mengekstrak halaman {page_number}...", 10 + (page_number * 2)
+                )
+                page_data = self.extract_table_data(table_selector)
+                if page_data:
+                    all_data.extend(page_data)
+                log.info(f"Total rows so far: {len(all_data)}")
+
+                if self.is_stop_requested():
+                    log.info("Stop requested, terminating extraction")
+                    self.update_progress("Proses dihentikan", 0)
+                    return False
+
+                if not self._click_next_page():
+                    break
+
+                # Wait for next page to load
+                time.sleep(2.5)
+                page_number += 1
+
+            # Drop rows identical to an already-collected row (e.g. last page re-read)
+            seen = set()
+            data = []
+            for row in all_data:
+                key = tuple(row.items())
+                if key in seen:
+                    continue
+                seen.add(key)
+                data.append(row)
 
             if not data:
                 log.warning("Tidak ada data yang diekstrak")
                 self.update_progress("WARNING: Tidak ada data", 0)
                 return False
 
-            self.update_progress(f"Menyimpan {len(data)} baris data...", 70)
+            self.update_progress(f"Menyimpan {len(data)} baris data...", 90)
 
-            # Save data
+            filename = self._generate_filename()
             if self.output_format == "json":
-                filepath = self.data_handler.save_json(data)
+                filepath = self.data_handler.save_json(data, filename)
             else:  # xlsx
-                filepath = self.data_handler.save_xlsx(data)
+                filepath = self.data_handler.save_xlsx(data, filename)
 
             self.update_progress(f"Data tersimpan: {filepath}", 100)
             log.info(f"Data extracted successfully: {len(data)} rows")
@@ -186,8 +232,15 @@ class GetDataAction(BaseAction):
                     time.sleep(2)
 
                     # Try to get response from request history
-                    response_data = self.browser_controller.get_latest_response(
-                        api_url_pattern
+                    has_filters = bool(self.masa_pajak_tahun or self.masa_pajak_bulan)
+                    # An already-loaded response may not match the requested
+                    # period, so with filters we always apply them and re-fetch.
+                    response_data = (
+                        None
+                        if has_filters
+                        else self.browser_controller.get_latest_response(
+                            api_url_pattern
+                        )
                     )
 
                     if not response_data:
@@ -198,11 +251,15 @@ class GetDataAction(BaseAction):
                         self.browser_controller.clear_network_responses()
 
                         # Set filters: Tahun first, then Bulan
-                        if self.masa_pajak_tahun:
-                            self._select_tahun_pajak()
+                        if self.masa_pajak_tahun and not self._select_tahun_pajak():
+                            log.error("Gagal memilih tahun pajak")
+                            self.update_progress("ERROR: Gagal memilih tahun pajak", 0)
+                            return False
 
-                        if self.masa_pajak_bulan:
-                            self._select_masa_pajak()
+                        if self.masa_pajak_bulan and not self._select_masa_pajak():
+                            log.error("Gagal memilih masa pajak")
+                            self.update_progress("ERROR: Gagal memilih masa pajak", 0)
+                            return False
 
                         # Try to trigger a refresh by clicking a button or reloading
                         try:
@@ -454,7 +511,8 @@ class GetDataAction(BaseAction):
 
                     response_json = json.loads(body)
                     log.info(f"Response received: {response_data['status']}")
-                    log.info(f"Response keys: {list(response_json.keys())}")
+                    if isinstance(response_json, dict):
+                        log.info(f"Response keys: {list(response_json.keys())}")
 
                     # Extract data from response (adjust based on actual API structure)
                     page_data = self._extract_data_from_response(response_json)
@@ -998,6 +1056,8 @@ class GetDataAction(BaseAction):
             if not headers:
                 log.error("Could not extract headers")
                 return []
+
+            headers = [h or f"Column_{i}" for i, h in enumerate(headers, start=1)]
 
             log.info(f"Found {len(headers)} columns: {headers}")
 
