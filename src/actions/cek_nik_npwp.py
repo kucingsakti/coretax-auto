@@ -318,10 +318,15 @@ class CekNikNpwpAction(BaseAction):
             
             # Clear Name field
             name_cleared = self._clear_name_field()
+            if not name_cleared:
+                # Page not ready / session expired: don't spend more time on
+                # the input field, the attempt fails anyway
+                return False
             
-            # Clear NIK/NPWP field
+            # Clear NIK/NPWP field (implicit wait off: a missing field must not block 10s)
             try:
-                input_field = self.driver.find_element(By.ID, "input-TaxIdentificationNumber")
+                with self.no_implicit_wait():
+                    input_field = self.driver.find_element(By.ID, "input-TaxIdentificationNumber")
                 input_field.clear()
                 # Fallback for clear()
                 input_field.send_keys(Keys.CONTROL + "a")
@@ -926,7 +931,10 @@ class CekNikNpwpAction(BaseAction):
         # empty before input, so any value that appears afterwards is the
         # website's answer for this ID (even if equal to the previous name).
         log.info("Step 1: Clearing Name and NIK/NPWP fields")
-        if not self._clear_all_fields():
+        cleared = self._clear_all_fields()
+        if self.is_stop_requested():
+            return ("Stopped", None)
+        if not cleared:
             return (None, "Name field could not be cleared (page not ready or session expired?)")
 
         # Step 2: Fill the NIK/NPWP input field and press Tab

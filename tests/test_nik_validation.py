@@ -320,3 +320,69 @@ def test_name_wait_returns_none_on_stop_without_implicit_wait(fake_driver):
     assert a._wait_for_name_field_value(timeout=5) is None
     assert time.monotonic() - started < 1
     assert [c.args[0] for c in fake_driver.implicitly_wait.call_args_list] == [0, 10]
+
+
+# --- fix round 1: field clearing never blocks on implicit wait; stop after clear ---
+
+def _driver_recording_implicit_wait(name_present):
+    """Driver that tracks the implicit wait in effect at every find_element call."""
+    driver = MagicMock()
+    state = {"implicit": 10}
+    lookups = []
+
+    def implicitly_wait(seconds):
+        state["implicit"] = seconds
+
+    def find_element(by, value):
+        lookups.append((value, state["implicit"]))
+        if value == "Name-input" and name_present:
+            element = MagicMock()
+            element.get_attribute.return_value = ""
+            element.is_enabled.return_value = False
+            return element
+        raise NoSuchElementException(value)
+
+    driver.implicitly_wait.side_effect = implicitly_wait
+    driver.find_element.side_effect = find_element
+    return driver, lookups
+
+
+@pytest.fixture
+def fast_clock(monkeypatch):
+    """Let WebDriverWait time out instantly (sleep is already a no-op)."""
+    now = [0.0]
+
+    def monotonic():
+        now[0] += 1.0
+        return now[0]
+
+    monkeypatch.setattr(time, "monotonic", monotonic)
+
+
+def test_clear_all_fields_missing_page_never_uses_implicit_wait(fast_clock):
+    driver, lookups = _driver_recording_implicit_wait(name_present=False)
+    a = CekNikNpwpAction(None, driver, [])
+    assert a._clear_all_fields() is False
+    assert lookups and all(v == "Name-input" for v, _ in lookups)  # input field skipped
+    assert all(wait == 0 for _, wait in lookups)
+
+
+def test_clear_all_fields_missing_input_never_uses_implicit_wait():
+    driver, lookups = _driver_recording_implicit_wait(name_present=True)
+    a = CekNikNpwpAction(None, driver, [])
+    assert a._clear_all_fields() is True
+    assert ("input-TaxIdentificationNumber", 0) in lookups
+    assert all(wait == 0 for _, wait in lookups)
+
+
+def test_stop_during_clear_returns_stopped_without_input(monkeypatch, fake_driver):
+    a = CekNikNpwpAction(None, fake_driver, [])
+
+    def clear():
+        a.set_stop_flag(True)
+        return False
+
+    monkeypatch.setattr(a, "_clear_all_fields", clear)
+    fake_driver.find_element.side_effect = AssertionError("must not proceed to input")
+    assert a._validate_once("3201234567890123") == ("Stopped", None)
+    assert a.validate_id_on_website("3201234567890123") == ("Stopped", None)
