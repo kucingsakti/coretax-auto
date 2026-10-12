@@ -299,19 +299,36 @@ class Updater:
                     pass
             raise
 
+    def _get_restart_args(self, base_dir: Path) -> list:
+        """Restart target as a list of args (exe [script]); empty if unknown."""
+        if getattr(sys, "frozen", False):
+            return [sys.executable]
+        run_bat = base_dir / "run.bat"
+        if run_bat.exists():
+            return [str(run_bat)]
+        main_py = base_dir / "main.py"
+        if main_py.exists():
+            return [sys.executable, str(main_py)]
+        return []
+
+    def _script_args(self, staging_dir: Path, restart: bool = True) -> list:
+        """Arguments for the update script (%~1 staging, %~2 base, %~3 pid, %~4/%~5 restart)."""
+        args = [str(staging_dir), str(self.base_dir), str(os.getpid())]
+        if restart:
+            args += self._get_restart_args(self.base_dir)
+        return args
+
     def create_update_script(self, staging_dir: Path, restart: bool = True) -> Path:
         """
-        Writes the update batch script (outside the staging dir) that copies the
-        staged files over the install dir without touching user data.
+        Writes the (pure ASCII) update batch script outside the staging dir.
+        All paths are passed as command-line arguments (see _script_args), so
+        non-ASCII characters and '%' in paths are safe.
         """
-        base_dir = self.base_dir
         script_path = self.temp_dir / "update_installer.bat"
-        pid = os.getpid()
-        restart_cmd = self._get_restart_command(base_dir)
+        restart_args = self._get_restart_args(self.base_dir) if restart else []
+        log.info(f"Creating update script - Base: {self.base_dir}, Restart: {restart_args}")
 
-        log.info(f"Creating update script - Base: {base_dir}, Restart: {restart_cmd}")
-
-        bat_content = f"""@echo off
+        bat_content = """@echo off
 title CoreTax Auto Updater
 echo ============================================
 echo CoreTax Auto - Update Installer
@@ -319,32 +336,32 @@ echo ============================================
 echo.
 echo Menunggu aplikasi ditutup...
 timeout /t 2 /nobreak >nul
-taskkill /PID {pid} /F /T >nul 2>&1
+taskkill /PID %~3 /F /T >nul 2>&1
 timeout /t 1 /nobreak >nul
 
 echo.
 echo Memperbarui CoreTax Auto...
-robocopy "{staging_dir}" "{base_dir}" /E /XD data logs venv /XF settings.yaml /NFL /NDL /NJH /NJS /NP
+robocopy "%~1" "%~2" /E /R:5 /W:2 /XD data logs venv /XF settings.yaml /NFL /NDL /NJH /NJS /NP
 if errorlevel 8 goto :failed
 
-rmdir /s /q "{staging_dir}" >nul 2>&1
+rmdir /s /q "%~1" >nul 2>&1
 
 echo.
 echo ============================================
 echo Update selesai!
 echo ============================================
 timeout /t 2 /nobreak >nul
-cd /d "{base_dir}"
+cd /d "%~2"
 """
-        if restart and restart_cmd:
+        if restart_args:
             bat_content += "echo Menjalankan ulang aplikasi...\n"
-            bat_content += f"start \"\" {restart_cmd}\n"
-        bat_content += "(goto) 2>nul & del \"%~f0\"\n"
-        bat_content += f"""
+            bat_content += 'start "" "%~4"' + (' "%~5"' if len(restart_args) > 1 else "") + "\n"
+        bat_content += '(goto) 2>nul & del "%~f0"\n'
+        bat_content += """
 :failed
 echo.
-echo Update GAGAL. Silakan ekstrak manual dari:
-echo {staging_dir}
+echo Update GAGAL. Silakan ekstrak manual dari folder staging:
+echo %~1
 pause
 exit /b 1
 """
@@ -355,21 +372,11 @@ exit /b 1
         return script_path
 
     def _get_restart_command(self, base_dir: Path) -> str:
-        """Determine the command used to restart the application."""
-        if getattr(sys, "frozen", False):
-            return f'"{sys.executable}"'
-
-        run_bat = base_dir / "run.bat"
-        if run_bat.exists():
-            log.info(f"Found run.bat for restart: {run_bat}")
-            return f'"{run_bat}"'
-
-        main_py = base_dir / "main.py"
-        if main_py.exists():
-            return f'"{sys.executable}" "{main_py}"'
-
-        log.warning("No restart command found")
-        return ""
+        """Restart command as a quoted string (informational/logging)."""
+        args = self._get_restart_args(base_dir)
+        if not args:
+            log.warning("No restart command found")
+        return " ".join(f'"{a}"' for a in args)
 
     def perform_update(self, zip_path: Path) -> bool:
         """
@@ -387,8 +394,7 @@ exit /b 1
             script_path = self.create_update_script(staging)
             log.info(f"Starting update script: {script_path}")
             subprocess.Popen(
-                [str(script_path)],
-                shell=True,
+                [str(script_path)] + self._script_args(staging),
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
             return True
