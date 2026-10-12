@@ -1839,7 +1839,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
                     # Check if required columns exist
                     if "NIK" not in df.columns or "NPWP" not in df.columns:
-                        available_cols = ", ".join(df.columns)
+                        available_cols = ", ".join(str(c) for c in df.columns)
                         self.after(
                             0,
                             lambda: self.update_nik_npwp_status(
@@ -1858,90 +1858,56 @@ class CoreTaxAutoGUI(ctk.CTk):
 
                     new_data = []
 
+                    # Resolve optional columns once (headers may be numeric)
+                    status_col = next(
+                        (c for c in df.columns if str(c).upper() == "STATUS"), None
+                    )
+                    nama_col = next(
+                        (c for c in df.columns if str(c).upper() == "NAMA"), None
+                    )
+
                     for idx, row in df.iterrows():
                         try:
-                            # Use new cleaning functions to handle decimal artifacts
                             nik_raw = row["NIK"] if pd.notna(row["NIK"]) else None
                             npwp_raw = row["NPWP"] if pd.notna(row["NPWP"]) else None
 
-                            # Clean the data using our new functions (includes TRIM)
-                            nik = CekNikNpwpAction.clean_nik_data(nik_raw)
-                            npwp = CekNikNpwpAction.clean_npwp_data(npwp_raw)
+                            entry = CekNikNpwpAction.build_entry(nik_raw, npwp_raw)
 
-                            # Log cleaning actions if data was modified
-                            if nik_raw is not None and str(nik_raw).strip() != nik:
-                                cleaned_count += 1
-                            if npwp_raw is not None and str(npwp_raw).strip() != npwp:
-                                cleaned_count += 1
+                            if entry is not None:
+                                nik, npwp = entry["nik"], entry["npwp"]
+                                # Log cleaning actions if data was modified
+                                if nik_raw is not None and str(nik_raw).strip() != nik:
+                                    cleaned_count += 1
+                                if npwp_raw is not None and str(npwp_raw).strip() != npwp:
+                                    cleaned_count += 1
 
                             # Rows with neither NIK nor NPWP are errors (not silently dropped)
-                            if not nik and not npwp:
+                            if entry is None:
                                 log.warning(
                                     f"Baris {idx + 2}: NIK dan NPWP kosong, dilewati"
                                 )
                                 error_count += 1
                             else:
-                                # Check if status column exists (case-insensitive)
-                                status_col = None
-                                for col in df.columns:
-                                    if col.upper() == "STATUS":
-                                        status_col = col
-                                        break
-
-                                # Check if Nama column exists (case-insensitive)
-                                nama_col = None
-                                for col in df.columns:
-                                    if col.upper() == "NAMA":
-                                        nama_col = col
-                                        break
-
-                                # Preserve VALID status and Nama from Excel if present
                                 existing_status = ""
                                 existing_nama = ""
 
-                                if status_col:
+                                if status_col is not None:
                                     existing_status = (
                                         str(row.get(status_col, "")).strip().upper()
                                     )
 
-                                if nama_col and pd.notna(row.get(nama_col)):
+                                if nama_col is not None and pd.notna(row.get(nama_col)):
                                     existing_nama = str(row.get(nama_col, "")).strip()
 
-                                # Determine final status
                                 if existing_status == "VALID":
-                                    # Preserve VALID status from Excel
-                                    status = "Valid"
-                                    nama = (
-                                        existing_nama  # Preserve nama for valid entries
-                                    )
+                                    # Preserve VALID status and nama from Excel
+                                    entry["status"] = "Valid"
+                                    entry["nama"] = existing_nama
                                     already_valid_count += 1
-                                else:
-                                    # Format check on every non-empty ID:
-                                    # NIK must be 16 digits, NPWP 15 or 16 digits
-                                    nik_format_ok = (
-                                        not nik or CekNikNpwpAction.validate_nik(nik)
-                                    )
-                                    npwp_format_ok = (
-                                        not npwp
-                                        or CekNikNpwpAction.validate_npwp(npwp)
-                                    )
+                                elif entry["status"] == "Invalid":
+                                    invalid_count += 1
 
-                                    if not (nik_format_ok and npwp_format_ok):
-                                        status = "Invalid"
-                                        nama = ""
-                                        invalid_count += 1
-                                    else:
-                                        status = "Pending"
-                                        nama = ""
-
-                                new_data.append(
-                                    {
-                                        "nik": nik,
-                                        "npwp": npwp,
-                                        "status": status,
-                                        "nama": nama,
-                                    }
-                                )
+                                new_data.append(entry)
                                 imported_count += 1
 
                             # Update progress every 100 rows for large datasets
@@ -2013,24 +1979,18 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.update_nik_npwp_status("Masukkan NIK dan/atau NPWP", "warning")
             return
 
-        # Clean the input data
-        nik = CekNikNpwpAction.clean_nik_data(nik_raw) if nik_raw else ""
-        npwp = CekNikNpwpAction.clean_npwp_data(npwp_raw) if npwp_raw else ""
+        entry = CekNikNpwpAction.build_entry(nik_raw, npwp_raw)
+        if entry is None:
+            self.update_nik_npwp_status("Masukkan NIK dan/atau NPWP", "warning")
+            return
 
-        # Log cleaning if data was modified
+        nik, npwp = entry["nik"], entry["npwp"]
         if nik_raw and nik_raw != nik:
             log.info(f"Cleaned manual NIK: '{nik_raw}' -> '{nik}'")
         if npwp_raw and npwp_raw != npwp:
             log.info(f"Cleaned manual NPWP: '{npwp_raw}' -> '{npwp}'")
 
-        # Validate cleaned data
-        nik_valid = CekNikNpwpAction.validate_nik(nik) if nik else False
-        npwp_valid = CekNikNpwpAction.validate_npwp(npwp) if npwp else False
-
-        status = "Valid" if (nik_valid and npwp_valid) else "Invalid"
-
-        # Add to data
-        self.nik_npwp_data.append({"nik": nik, "npwp": npwp, "status": status})
+        self.nik_npwp_data.append(entry)
 
         # Clear inputs
         self.nik_entry.delete(0, "end")
@@ -2085,7 +2045,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 return
 
             # Create DataFrame from cleaned data with explicit string types
-            df = pd.DataFrame(self.nik_npwp_data)
+            df = CekNikNpwpAction.to_export_frame(self.nik_npwp_data)
 
             # Ensure NIK and NPWP remain as strings to prevent decimal artifacts
             df["nik"] = df["nik"].astype(str)

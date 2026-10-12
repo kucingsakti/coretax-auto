@@ -9,6 +9,7 @@ from src.utils.validation_timing import ValidationTimingConfig
 from src.core.config import config
 import numbers
 import re
+import pandas as pd
 import time
 import random
 
@@ -1191,3 +1192,28 @@ class CekNikNpwpAction(BaseAction):
             cleaned = cleaned.zfill(15)
             log.info("NPWP numeric 14 digit dilengkapi nol di depan")
         return cleaned
+
+    @staticmethod
+    def build_entry(nik_raw, npwp_raw) -> Optional[dict]:
+        """
+        Build a NIK/NPWP table entry from raw input.
+
+        Returns None when both IDs are empty after cleaning. Status is
+        "Pending" when every non-empty ID has a valid format, otherwise
+        "Invalid". "Valid" is only ever set by the website check.
+        """
+        nik = CekNikNpwpAction.clean_nik_data(nik_raw)
+        npwp = CekNikNpwpAction.clean_npwp_data(npwp_raw)
+        if not nik and not npwp:
+            return None
+        nik_ok = not nik or CekNikNpwpAction.validate_nik(nik)
+        npwp_ok = not npwp or CekNikNpwpAction.validate_npwp(npwp)
+        status = "Pending" if (nik_ok and npwp_ok) else "Invalid"
+        return {"nik": nik, "npwp": npwp, "status": status, "nama": ""}
+
+    @staticmethod
+    def to_export_frame(rows: list) -> "pd.DataFrame":
+        """DataFrame with fixed columns nik, npwp, nama, status (missing -> "")."""
+        return pd.DataFrame(rows).reindex(
+            columns=["nik", "npwp", "nama", "status"], fill_value=""
+        )
