@@ -1849,6 +1849,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     cleaned_count = 0
                     error_count = 0
                     already_valid_count = 0  # Track entries already marked as valid
+                    invalid_count = 0  # Rows imported with invalid ID format
 
                     new_data = []
 
@@ -1868,8 +1869,13 @@ class CoreTaxAutoGUI(ctk.CTk):
                             if npwp_raw is not None and str(npwp_raw).strip() != npwp:
                                 cleaned_count += 1
 
-                            # Only process rows that have at least one valid ID
-                            if nik or npwp:
+                            # Rows with neither NIK nor NPWP are errors (not silently dropped)
+                            if not nik and not npwp:
+                                log.warning(
+                                    f"Baris {idx + 2}: NIK dan NPWP kosong, dilewati"
+                                )
+                                error_count += 1
+                            else:
                                 # Check if status column exists (case-insensitive)
                                 status_col = None
                                 for col in df.columns:
@@ -1905,26 +1911,20 @@ class CoreTaxAutoGUI(ctk.CTk):
                                     )
                                     already_valid_count += 1
                                 else:
-                                    # Check format validity (not actual validation)
-                                    # Format check: NIK must be 16 digits, NPWP must be 15 or 16 digits
+                                    # Format check on every non-empty ID:
+                                    # NIK must be 16 digits, NPWP 15 or 16 digits
                                     nik_format_ok = (
-                                        CekNikNpwpAction.validate_nik(nik)
-                                        if nik
-                                        else False
+                                        not nik or CekNikNpwpAction.validate_nik(nik)
                                     )
                                     npwp_format_ok = (
-                                        CekNikNpwpAction.validate_npwp(npwp)
-                                        if npwp
-                                        else False
+                                        not npwp
+                                        or CekNikNpwpAction.validate_npwp(npwp)
                                     )
 
-                                    # If format is invalid, mark as Invalid
-                                    # Otherwise mark as Pending (needs validation)
-                                    if (nik and not nik_format_ok) or (
-                                        npwp and not npwp_format_ok
-                                    ):
+                                    if not (nik_format_ok and npwp_format_ok):
                                         status = "Invalid"
                                         nama = ""
+                                        invalid_count += 1
                                     else:
                                         status = "Pending"
                                         nama = ""
@@ -1968,6 +1968,8 @@ class CoreTaxAutoGUI(ctk.CTk):
                         status_msg += f" ({already_valid_count} sudah Valid)"
                     if cleaned_count > 0:
                         status_msg += f" (dibersihkan {cleaned_count} field)"
+                    if invalid_count > 0:
+                        status_msg += f" ({invalid_count} baris format tidak valid)"
                     if error_count > 0:
                         status_msg += f" ({error_count} error)"
 

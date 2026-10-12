@@ -6,6 +6,7 @@ from src.models.enums import TaxType
 from src.utils.logger import log
 from src.utils.validation_timing import ValidationTimingConfig
 from src.core.config import config
+import numbers
 import time
 import random
 
@@ -1539,98 +1540,48 @@ class CekNikNpwpAction(BaseAction):
         return str_value
 
     @staticmethod
-    def clean_nik_data(raw_value) -> str:
-        """
-        Clean NIK data from various input formats
-
-        Args:
-            raw_value: Raw NIK value from Excel (int, float, str, or None)
-
-        Returns:
-            str: Clean NIK string (16 digits) or empty string
-        """
-        # First clean numeric artifacts
+    def _digits_only(raw_value, label: str) -> str:
+        """Return digits only from a raw value (separators and non-digits dropped)."""
         cleaned = CekNikNpwpAction.clean_numeric_string(raw_value)
-
         if not cleaned:
             return ""
+        if not cleaned.replace(" ", "").replace("-", "").replace(".", "").isdigit():
+            log.warning(f"{label} contains non-digit characters: {cleaned}")
+        return "".join(ch for ch in cleaned if ch.isdigit())
 
-        # Remove all separators (spaces, dashes, dots)
-        cleaned = cleaned.replace(" ", "").replace("-", "").replace(".", "")
+    @staticmethod
+    def _is_excel_number(raw_value) -> bool:
+        """True for int/float (Excel may have dropped a leading zero); bool is excluded."""
+        return isinstance(raw_value, numbers.Real) and not isinstance(raw_value, bool)
 
-        # Ensure it's only digits
-        if not cleaned.isdigit():
-            log.warning(f"NIK contains non-digit characters: {cleaned}")
-            # Try to extract only digits
-            cleaned = ''.join(filter(str.isdigit, cleaned))
+    @staticmethod
+    def clean_nik_data(raw_value) -> str:
+        """
+        Clean NIK data from various input formats.
 
-        # Pad with leading zeros if too short (up to 16 digits)
-        if len(cleaned) < 16 and len(cleaned) > 0:
+        Returns digits only, never truncated. The length may be wrong;
+        validate_nik rejects that. Only a numeric (int/float) 15-digit value
+        is zero-padded to 16 digits (Excel dropped the leading zero).
+        Returns "" only for empty/None/NaN input.
+        """
+        cleaned = CekNikNpwpAction._digits_only(raw_value, "NIK")
+        if cleaned and CekNikNpwpAction._is_excel_number(raw_value) and len(cleaned) == 15:
             cleaned = cleaned.zfill(16)
-            log.info(f"NIK padded with leading zeros: {cleaned}")
-
-        # Truncate if too long
-        if len(cleaned) > 16:
-            log.warning(f"NIK too long, truncating: {cleaned} -> {cleaned[:16]}")
-            cleaned = cleaned[:16]
-
-        # Final validation - must be exactly 16 digits or empty
-        if cleaned and (not cleaned.isdigit() or len(cleaned) != 16):
-            log.error(f"Invalid NIK after cleaning: {cleaned}")
-            return ""
-
+            log.info("NIK numeric 15 digit dilengkapi nol di depan")
         return cleaned
 
     @staticmethod
     def clean_npwp_data(raw_value) -> str:
         """
-        Clean NPWP data from various input formats
-        
-        Supports both traditional 15-digit NPWP and new 16-digit NPWP
-        (which matches NIK format due to pemadanan/matching system)
+        Clean NPWP data from various input formats.
 
-        Args:
-            raw_value: Raw NPWP value from Excel (int, float, str, or None)
-
-        Returns:
-            str: Clean NPWP string (15 or 16 digits) or empty string
+        Returns digits only, never truncated. The length may be wrong;
+        validate_npwp rejects that. Only a numeric (int/float) 14-digit value
+        is zero-padded to 15 digits (Excel dropped the leading zero).
+        Returns "" only for empty/None/NaN input.
         """
-        # First clean numeric artifacts
-        cleaned = CekNikNpwpAction.clean_numeric_string(raw_value)
-
-        if not cleaned:
-            return ""
-
-        # Remove all separators (spaces, dashes, dots)
-        cleaned = cleaned.replace(" ", "").replace("-", "").replace(".", "")
-
-        # Ensure it's only digits
-        if not cleaned.isdigit():
-            log.warning(f"NPWP contains non-digit characters: {cleaned}")
-            # Try to extract only digits
-            cleaned = ''.join(filter(str.isdigit, cleaned))
-
-        # Determine target length based on current length
-        # If 16 digits or close to it, treat as NIK-matched NPWP
-        # Otherwise treat as traditional 15-digit NPWP
-        if len(cleaned) >= 16:
-            target_length = 16
-        else:
-            target_length = 15
-
-        # Pad with leading zeros if too short
-        if len(cleaned) < target_length and len(cleaned) > 0:
-            cleaned = cleaned.zfill(target_length)
-            log.info(f"NPWP padded with leading zeros to {target_length} digits: {cleaned}")
-
-        # Truncate if too long (max 16 digits for NIK-matched format)
-        if len(cleaned) > 16:
-            log.warning(f"NPWP too long, truncating: {cleaned} -> {cleaned[:16]}")
-            cleaned = cleaned[:16]
-
-        # Final validation - must be exactly 15 or 16 digits or empty
-        if cleaned and (not cleaned.isdigit() or len(cleaned) not in [15, 16]):
-            log.error(f"Invalid NPWP after cleaning: {cleaned} (length: {len(cleaned)})")
-            return ""
-
+        cleaned = CekNikNpwpAction._digits_only(raw_value, "NPWP")
+        if cleaned and CekNikNpwpAction._is_excel_number(raw_value) and len(cleaned) == 14:
+            cleaned = cleaned.zfill(15)
+            log.info("NPWP numeric 14 digit dilengkapi nol di depan")
         return cleaned
