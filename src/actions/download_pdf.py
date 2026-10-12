@@ -17,6 +17,7 @@ from src.actions.base_action import BaseAction
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
 from src.utils.logger import log
+from src.utils.paths import get_app_dir
 
 
 class DownloadPDFAction(BaseAction):
@@ -30,7 +31,7 @@ class DownloadPDFAction(BaseAction):
         self.mode = mode
         self.data_handler = DataHandler()
         self.total_downloaded = 0
-        self.pdf_dir = Path("./data/pdf")
+        self.pdf_dir = get_app_dir() / "data" / "pdf"
         self.pdf_dir.mkdir(parents=True, exist_ok=True)
 
     def execute(self) -> bool:
@@ -41,17 +42,11 @@ class DownloadPDFAction(BaseAction):
             bool: True if successful
         """
         try:
-            # FORCE download behavior using CDP to ensure no save dialog appears
-            # This is critical for incognito mode where prefs might be ignored
-            try:
-                params = {
-                    "behavior": "allow",
-                    "downloadPath": str(self.pdf_dir.absolute())
-                }
-                self.driver.execute_cdp_cmd("Page.setDownloadBehavior", params)
-                log.info(f"CDP download behavior set to: {self.pdf_dir.absolute()}")
-            except Exception as e:
-                log.warning(f"Failed to set CDP download behavior: {e}")
+            # Centralised download folder (also forces no save dialog in incognito)
+            if self.browser_controller:
+                self.browser_controller.set_download_dir(self.pdf_dir)
+            else:
+                log.warning("browser_controller tidak tersedia, folder download tidak diatur")
 
             # Split execution based on mode
             if self.mode == "manual":

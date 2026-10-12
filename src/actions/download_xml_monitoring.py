@@ -18,6 +18,7 @@ from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
 from src.utils.logger import log
+from src.utils.paths import get_app_dir
 
 
 class DownloadXMLMonitoringAction(BaseAction):
@@ -52,7 +53,7 @@ class DownloadXMLMonitoringAction(BaseAction):
         self.mode = mode
         self.data_handler = DataHandler()
         self.downloaded_files: List[str] = []
-        self.xlsx_dir = self.data_handler.xlsx_dir
+        self.xlsx_dir = get_app_dir() / "data" / "xlsx"
 
     def execute(self) -> bool:
         """
@@ -62,6 +63,12 @@ class DownloadXMLMonitoringAction(BaseAction):
             bool: True if successful
         """
         try:
+            self.xlsx_dir.mkdir(parents=True, exist_ok=True)
+            if self.browser_controller:
+                self.browser_controller.set_download_dir(self.xlsx_dir)
+            else:
+                log.warning("browser_controller tidak tersedia, folder download tidak diatur")
+
             self.update_progress("Memulai XML Monitoring...", 5)
 
             # Navigate and Apply Filters (reuse existing logic)

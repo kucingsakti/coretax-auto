@@ -13,6 +13,7 @@ from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
 from src.utils.logger import log
+from src.utils.paths import get_app_dir
 
 
 class DownloadXLSXAction(BaseAction):
@@ -45,7 +46,7 @@ class DownloadXLSXAction(BaseAction):
         self.mode = mode
         self.data_handler = DataHandler()
         self.downloaded_files: List[str] = []
-        self.xlsx_dir = self.data_handler.xlsx_dir
+        self.xlsx_dir = get_app_dir() / "data" / "xlsx"
 
     def execute(self) -> bool:
         """
@@ -58,20 +59,10 @@ class DownloadXLSXAction(BaseAction):
             # Ensure download directory exists
             self.xlsx_dir.mkdir(parents=True, exist_ok=True)
 
-            # FORCE download behavior using CDP to ensure no save dialog appears
-            try:
-                params = {
-                    "behavior": "allow",
-                    "downloadPath": str(self.xlsx_dir.absolute()),
-                }
-                # Check if driver supports execute_cdp_cmd (Chrome/Edge)
-                if hasattr(self.driver, "execute_cdp_cmd"):
-                    self.driver.execute_cdp_cmd("Page.setDownloadBehavior", params)
-                    log.info(
-                        f"CDP download behavior set to: {self.xlsx_dir.absolute()}"
-                    )
-            except Exception as e:
-                log.warning(f"Failed to set CDP download behavior: {e}")
+            if self.browser_controller:
+                self.browser_controller.set_download_dir(self.xlsx_dir)
+            else:
+                log.warning("browser_controller tidak tersedia, folder download tidak diatur")
 
             success = False
             if self.mode == "manual":

@@ -22,8 +22,8 @@ from seleniumwire import webdriver
 
 from src.core.config import config, normalize_version_main
 from src.core.proxy_manager import ProxyManager
-from src.core.proxy_manager import ProxyManager
 from src.utils.logger import log
+from src.utils.paths import get_app_dir
 
 
 def _is_frozen():
@@ -64,7 +64,6 @@ class BrowserController:
         try:
             log.info("Launching browser with Undetected ChromeDriver...")
 
-            options = self._configure_chrome_options(headless)
             seleniumwire_options = self._configure_proxy(use_proxy)
 
             # Launch Chrome with auto-download and fallback mechanism
@@ -74,12 +73,14 @@ class BrowserController:
 
             # Approach 1: Try undetected_chromedriver first
             if not browser_launched:
-                browser_launched = self._try_launch_undetected(options)
+                browser_launched = self._try_launch_undetected(
+                    self._build_options(headless)
+                )
 
             # Approach 2: Try Selenium Wire (if not in executable environment)
             if not browser_launched and not getattr(sys, "frozen", False):
                 browser_launched = self._try_launch_selenium_wire(
-                    options, seleniumwire_options
+                    self._build_options(headless), seleniumwire_options
                 )
 
             # Approach 3: Final attempt with basic options
@@ -116,21 +117,21 @@ class BrowserController:
             self.close()
             return False
 
-    def _configure_chrome_options(self, headless: bool):
-        """Configure Chrome options"""
-        from selenium.webdriver.chrome.options import Options as ChromeOptions
+    def _build_options(self, headless: bool = False) -> uc.ChromeOptions:
+        """Build a NEW undetected-chromedriver compatible options object.
 
-        options = ChromeOptions()
+        Must not use excludeSwitches / useAutomationExtension: uc sets those
+        itself and rejects them. Call once per launch attempt, because drivers
+        mutate the options object they receive.
+        """
+        options = uc.ChromeOptions()
 
-        # Set headless mode
         if headless or config.get("browser.headless", False):
             options.add_argument("--headless=new")
 
-        # Set incognito mode
         if config.get("browser.incognito", True):
             options.add_argument("--incognito")
 
-        # Additional options for stealth
         options.add_argument("--disable-blink-features=AutomationControlled")
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--no-sandbox")
@@ -139,22 +140,34 @@ class BrowserController:
             f"user-agent={config.get('browser.user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')}"
         )
 
-        # Disable automation flags for stealth
-        options.add_experimental_option("excludeSwitches", ["enable-automation"])
-        options.add_experimental_option("useAutomationExtension", False)
-
-        # Set download path to PDF folder
-        pdf_path = Path("./data/pdf")
+        pdf_path = get_app_dir() / "data" / "pdf"
         pdf_path.mkdir(parents=True, exist_ok=True)
 
         prefs = {
-            "download.default_directory": str(pdf_path.absolute()),
+            "download.default_directory": str(pdf_path),
             "download.prompt_for_download": False,
             "download.directory_upgrade": True,
             "safebrowsing.enabled": True,
         }
         options.add_experimental_option("prefs", prefs)
         return options
+
+    def set_download_dir(self, path: Path) -> bool:
+        """Point Chrome downloads to `path` via CDP (works in incognito too)."""
+        if not self.driver:
+            return False
+        try:
+            path = Path(path)
+            path.mkdir(parents=True, exist_ok=True)
+            self.driver.execute_cdp_cmd(
+                "Page.setDownloadBehavior",
+                {"behavior": "allow", "downloadPath": str(path.resolve())},
+            )
+            log.info(f"Download directory set to: {path.resolve()}")
+            return True
+        except Exception as e:
+            log.warning(f"Failed to set download directory: {e}")
+            return False
 
     def _configure_proxy(self, use_proxy: bool) -> dict:
         """Configure proxy settings"""
@@ -786,6 +799,7 @@ class BrowserController:
             if self.driver:
                 self.driver.quit()
 
+            self.driver = None
             self.is_running = False
             self.network_responses.clear()
             log.info("Browser closed")

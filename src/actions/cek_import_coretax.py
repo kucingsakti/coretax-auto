@@ -12,6 +12,7 @@ from selenium.webdriver.common.keys import Keys
 from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.logger import log
+from src.utils.paths import get_app_dir
 
 
 class CekImportCoreTaxAction(BaseAction):
@@ -333,5 +334,10 @@ class CekImportCoreTaxAction(BaseAction):
     def download_pdf(self):
         """Placeholder for PDF download"""
         log.info("Download PDF triggered")
+        pdf_dir = get_app_dir() / "data" / "pdf"
+        if self.browser_controller:
+            self.browser_controller.set_download_dir(pdf_dir)
+        else:
+            log.warning("browser_controller tidak tersedia, folder download tidak diatur")
         # Implement actual PDF download logic here
         pass
