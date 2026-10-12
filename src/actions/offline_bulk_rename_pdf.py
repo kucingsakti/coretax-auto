@@ -3,11 +3,29 @@
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-
-import pandas as pd
+from typing import Iterable, Optional
 
 from src.models.enums import TaxType
+from src.utils.excel_io import cell_to_text, read_excel_text
 from src.utils.logger import log
+
+
+def match_faktur_keys(nomor_from_file: str, keys: Iterable[str]) -> list:
+    """Return lookup keys that equal the filename segment exactly.
+
+    Only all-digit segments of 16 or 17 characters are considered. A key
+    matches when it is identical, or identical after stripping leading zeros.
+    """
+    segment = (nomor_from_file or "").strip()
+    if not (segment.isascii() and segment.isdigit() and len(segment) in (16, 17)):
+        return []
+    stripped = segment.lstrip("0")
+    return [k for k in keys if k == segment or k.lstrip("0") == stripped]
+
+
+def _normalize_faktur(value: str) -> str:
+    """Keep only digits so '040.025-00012345678' equals CoreTax's format."""
+    return re.sub(r"\D", "", value)
 
 
 class OfflineBulkRenamePDFAction:
@@ -132,10 +150,10 @@ class OfflineBulkRenamePDFAction:
             if ext == ".xlsx":
                 try:
                     # Try to read 'data' sheet with header at row 1 (index 0)
-                    df = pd.read_excel(self.file_path, sheet_name="data", header=0)
+                    df = read_excel_text(self.file_path, sheet_name="data", header=0)
                 except ValueError:
                     log.warning("Sheet 'data' not found, defaulting to first sheet")
-                    df = pd.read_excel(self.file_path, header=0)
+                    df = read_excel_text(self.file_path, header=0)
 
                 # Find required columns (flexible matching)
                 ref_col = next(
@@ -189,35 +207,19 @@ class OfflineBulkRenamePDFAction:
 
                 # Build lookup dictionary
                 for _, row in df.iterrows():
-                    faktur_val = (
-                        str(row[faktur_col]).strip()
-                        if faktur_col and pd.notna(row[faktur_col])
-                        else None
-                    )
-                    ref_val = (
-                        str(row[ref_col]).strip()
-                        if ref_col and pd.notna(row[ref_col])
-                        else None
-                    )
+                    faktur_val = cell_to_text(row[faktur_col])
+                    ref_val = cell_to_text(row[ref_col])
                     tanggal_val = (
-                        str(row[tanggal_col]).strip()
-                        if tanggal_col and pd.notna(row[tanggal_col])
-                        else "unknown"
-                    )
+                        cell_to_text(row[tanggal_col]) if tanggal_col else ""
+                    ) or "unknown"
                     nama_val = (
-                        str(row[nama_col]).strip()
-                        if nama_col and pd.notna(row[nama_col])
-                        else "unknown"
-                    )
+                        cell_to_text(row[nama_col]) if nama_col else ""
+                    ) or "unknown"
 
-                    if (
-                        faktur_val
-                        and faktur_val.lower() != "nan"
-                        and ref_val
-                        and ref_val.lower() != "nan"
-                    ):
-                        # Remove dots from nomor faktur for matching (CoreTax format doesn't have dots)
-                        faktur_clean = faktur_val.replace(".", "").replace("-", "")
+                    if faktur_val and ref_val:
+                        faktur_clean = _normalize_faktur(faktur_val)
+                        if not faktur_clean:
+                            continue
 
                         self.lookup_data[faktur_clean] = {
                             "referensi": ref_val,
@@ -244,23 +246,21 @@ class OfflineBulkRenamePDFAction:
                         for child in faktur_elem:
                             tag_lower = child.tag.lower()
                             if "refdesc" in tag_lower or "referensi" in tag_lower:
-                                ref_val = child.text.strip() if child.text else None
+                                ref_val = cell_to_text(child.text) or None
                             elif (
                                 "nomorfaktur" in tag_lower
                                 or "nomorinvoice" in tag_lower
                             ):
-                                faktur_val = child.text.strip() if child.text else None
+                                faktur_val = cell_to_text(child.text) or None
                             elif "tanggal" in tag_lower:
-                                tanggal_val = (
-                                    child.text.strip() if child.text else "unknown"
-                                )
+                                tanggal_val = cell_to_text(child.text) or "unknown"
                             elif "nama" in tag_lower:
-                                nama_val = (
-                                    child.text.strip() if child.text else "unknown"
-                                )
+                                nama_val = cell_to_text(child.text) or "unknown"
 
                         if faktur_val and ref_val:
-                            faktur_clean = faktur_val.replace(".", "").replace("-", "")
+                            faktur_clean = _normalize_faktur(faktur_val)
+                            if not faktur_clean:
+                                continue
                             self.lookup_data[faktur_clean] = {
                                 "referensi": ref_val,
                                 "tanggal": tanggal_val,
@@ -305,26 +305,36 @@ class OfflineBulkRenamePDFAction:
             # Get second from last segment as nomor faktur
             nomor_faktur_from_file = parts[-2]
 
-            # Try to match with lookup data
-            if nomor_faktur_from_file in self.lookup_data:
-                data = self.lookup_data[nomor_faktur_from_file]
+            matches = match_faktur_keys(nomor_faktur_from_file, self.lookup_data.keys())
 
-                # Rename the file
-                success = self._rename_file(
+            if len(matches) > 1:
+                self.error_count += 1
+                self.results.append(
+                    {
+                        "original_filename": original_filename,
+                        "status": "Ambiguous",
+                        "message": (
+                            f"Nomor faktur {nomor_faktur_from_file} cocok dengan "
+                            f"{len(matches)} data import; file tidak di-rename"
+                        ),
+                    }
+                )
+            elif matches:
+                data = self.lookup_data[matches[0]]
+                new_path = self._rename_file(
                     pdf_file,
                     data["referensi"],
                     data["tanggal"],
                     data["nama_lawan"],
                     data["nomor_faktur"],
                 )
-
-                if success:
+                if new_path is not None:
                     self.renamed_count += 1
                     self.results.append(
                         {
                             "original_filename": original_filename,
                             "status": "Success",
-                            "message": f"Renamed to: {self._generate_new_filename(data['referensi'], data['tanggal'], data['nama_lawan'], data['nomor_faktur'])}",
+                            "message": f"Renamed to: {new_path.name}",
                         }
                     )
                 else:
@@ -337,55 +347,14 @@ class OfflineBulkRenamePDFAction:
                         }
                     )
             else:
-                # Try alternative matching - remove leading zeros, try different formats
-                found = False
-                for key in self.lookup_data.keys():
-                    # Match without leading zeros or try substring match
-                    if (
-                        key.lstrip("0") == nomor_faktur_from_file.lstrip("0")
-                        or key in nomor_faktur_from_file
-                        or nomor_faktur_from_file in key
-                    ):
-                        data = self.lookup_data[key]
-                        success = self._rename_file(
-                            pdf_file,
-                            data["referensi"],
-                            data["tanggal"],
-                            data["nama_lawan"],
-                            data["nomor_faktur"],
-                        )
-                        if success:
-                            self.renamed_count += 1
-                            self.results.append(
-                                {
-                                    "original_filename": original_filename,
-                                    "status": "Success",
-                                    "message": f"Renamed to: {self._generate_new_filename(data['referensi'], data['tanggal'], data['nama_lawan'], data['nomor_faktur'])}",
-                                }
-                            )
-                            found = True
-                            break
-                        else:
-                            self.error_count += 1
-                            self.results.append(
-                                {
-                                    "original_filename": original_filename,
-                                    "status": "Error",
-                                    "message": "Gagal rename file",
-                                }
-                            )
-                            found = True
-                            break
-
-                if not found:
-                    self.not_found_count += 1
-                    self.results.append(
-                        {
-                            "original_filename": original_filename,
-                            "status": "Not Found",
-                            "message": f"Nomor faktur {nomor_faktur_from_file} tidak ditemukan di data import",
-                        }
-                    )
+                self.not_found_count += 1
+                self.results.append(
+                    {
+                        "original_filename": original_filename,
+                        "status": "Not Found",
+                        "message": f"Nomor faktur {nomor_faktur_from_file} tidak ditemukan di data import",
+                    }
+                )
 
         except Exception as e:
             log.error(f"Error processing {pdf_file.name}: {e}")
@@ -454,7 +423,7 @@ class OfflineBulkRenamePDFAction:
         tanggal: str,
         nama_lawan_transaksi: str = None,
         nomor_faktur_pajak: str = None,
-    ) -> bool:
+    ) -> Optional[Path]:
         """Rename file with standard convention: pk-{referensi}-{tanggal}-{nama}-{nomor_faktur}.pdf"""
         try:
             new_filename = self._generate_new_filename(
@@ -462,20 +431,20 @@ class OfflineBulkRenamePDFAction:
             )
             new_filepath = file_path.parent / new_filename
 
-            # Handle duplicates
+            # Handle duplicates: suffix is added to the unchanged base name
+            base_name = new_filename[: -len(".pdf")]
             counter = 1
             while new_filepath.exists():
-                base_name = new_filename.replace(".pdf", "")
                 new_filename = f"{base_name}_{counter}.pdf"
                 new_filepath = file_path.parent / new_filename
                 counter += 1
 
             file_path.rename(new_filepath)
             log.info(f"Renamed {file_path.name} to {new_filename}")
-            return True
+            return new_filepath
         except Exception as e:
             log.error(f"Error renaming file {file_path.name}: {e}")
-            return False
+            return None
 
     def _remove_column_prefix(self, text: str, pattern: str) -> str:
         """Remove column prefix from text using regex pattern"""
