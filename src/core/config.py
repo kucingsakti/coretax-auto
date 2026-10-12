@@ -1,0 +1,178 @@
+"""Configuration management"""
+
+from pathlib import Path
+from typing import Any, Dict
+
+import yaml
+
+from src.utils.logger import log
+
+
+class Config:
+    """Configuration manager for the application"""
+
+    _instance = None
+    _config: Dict[str, Any] = {}
+
+    def __new__(cls):
+        """Singleton pattern"""
+        if cls._instance is None:
+            cls._instance = super(Config, cls).__new__(cls)
+        return cls._instance
+
+    def __init__(self):
+        """Initialize configuration"""
+        if not self._config:
+            self.load_config()
+
+    def get_executable_dir(self):
+        """Get directory where executable is located"""
+        import sys
+
+        if getattr(sys, "frozen", False):
+            # Running as executable
+            return Path(sys.executable).parent
+        else:
+            # Running as script
+            return Path(__file__).parent.parent.parent
+
+    def load_config(self, config_path: str = "config/settings.yaml"):
+        """
+        Load configuration from YAML file
+
+        Args:
+            config_path: Path to configuration file
+        """
+        # Always load defaults first
+        self._load_defaults()
+
+        try:
+            # Get base directory (executable dir or project root)
+            base_dir = self.get_executable_dir()
+            path = base_dir / config_path
+
+            # If config doesn't exist, try example file
+            if not path.exists():
+                example_path = base_dir / f"{config_path}.example"
+                if example_path.exists():
+                    log.warning(f"Config file not found, using example: {example_path}")
+                    path = example_path
+                else:
+                    log.error(f"No configuration file found at {path}")
+                    return
+
+            with open(path, "r", encoding="utf-8") as f:
+                loaded_config = yaml.safe_load(f) or {}
+
+            # Merge loaded config into existing defaults
+            self._recursive_update(self._config, loaded_config)
+
+            log.info(f"Configuration loaded from {path}")
+        except Exception as e:
+            log.error(f"Error loading config: {e}")
+            # Defaults are already loaded, so we're safe
+
+    def _recursive_update(self, d, u):
+        """Recursive dictionary update"""
+        for k, v in u.items():
+            if isinstance(v, dict):
+                d[k] = self._recursive_update(d.get(k, {}), v)
+            else:
+                d[k] = v
+        return d
+
+    def _load_defaults(self):
+        """Load default configuration"""
+        self._config = {
+            "proxy": {
+                "url": "https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/http.txt",
+                "timeout": 5,
+                "max_retries": 3,
+            },
+            "browser": {
+                "headless": False,
+                "timeout": 30000,
+                "download_path": "./data",
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "version_main": 144,
+            },
+            "app": {"log_level": "INFO", "theme": "blue", "appearance": "dark"},
+            "update": {
+                "mode": "r2",
+                "path": ""
+            },
+            "export": {
+                "json_indent": 2,
+                "xlsx_sheet_name": "CoreTax Data",
+                "date_format": "%Y-%m-%d %H:%M:%S",
+            },
+            "validation": {
+                "name_field_timeout_min": 5.0,
+                "name_field_timeout_max": 10.0,
+                "inter_validation_delay_min": 0.3,
+                "inter_validation_delay_max": 1.0,
+                "input_delay_min": 2.0,
+                "input_delay_max": 3.0,
+                "popup_check_timeout": 3.0,
+                "popup_check_timeout": 3.0,
+                "poll_frequency": 0.3,
+            },
+            "coretax": {
+                "accounts": [
+                    {"name": "Default", "username": "", "password": ""}
+                ],
+                "selected_account": "Default"
+            }
+        }
+        log.info("Loaded default configuration")
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """
+        Get configuration value using dot notation
+
+        Args:
+            key: Configuration key (e.g., 'proxy.url')
+            default: Default value if key not found
+
+        Returns:
+            Configuration value
+        """
+        keys = key.split(".")
+        value = self._config
+
+        for k in keys:
+            if isinstance(value, dict):
+                value = value.get(k)
+                if value is None:
+                    return default
+            else:
+                return default
+
+        return value
+
+    def set(self, key: str, value: Any):
+        """
+        Set configuration value using dot notation
+
+        Args:
+            key: Configuration key (e.g., 'proxy.url')
+            value: Value to set
+        """
+        keys = key.split(".")
+        config = self._config
+
+        for k in keys[:-1]:
+            if k not in config:
+                config[k] = {}
+            config = config[k]
+
+        config[keys[-1]] = value
+
+    @property
+    def all(self) -> Dict[str, Any]:
+        """Get all configuration"""
+        return self._config
+
+
+# Singleton instance
+config = Config()

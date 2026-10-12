@@ -1,0 +1,803 @@
+"""Browser automation controller using Selenium Wire + Undetected ChromeDriver"""
+
+import json
+import multiprocessing
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+from typing import Callable, Optional
+
+import requests
+import undetected_chromedriver as uc
+from selenium.common.exceptions import NoSuchElementException, TimeoutException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+from seleniumwire import webdriver
+
+from src.core.config import config
+from src.core.proxy_manager import ProxyManager
+from src.core.config import config
+from src.core.proxy_manager import ProxyManager
+from src.utils.logger import log
+
+
+def _is_frozen():
+    """Check if running as PyInstaller frozen executable"""
+    return getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS')
+
+
+class BrowserController:
+    """Controls browser automation using Selenium Wire + Undetected ChromeDriver"""
+
+    # Class-level flag to prevent recursive launches
+    _chromedriver_check_in_progress = False
+
+    def __init__(self):
+        """Initialize browser controller"""
+        self.driver: Optional[webdriver.Chrome] = None
+        self.proxy_manager = ProxyManager()
+        self.is_running = False
+        self.network_responses = {}  # Store network responses by URL
+
+    def launch(
+        self,
+        use_proxy: bool = True,
+        headless: bool = False,
+        on_ready: Optional[Callable] = None,
+    ) -> bool:
+        """
+        Launch browser with optional proxy
+
+        Args:
+            use_proxy: Whether to use proxy
+            headless: Run browser in headless mode
+            on_ready: Callback function when browser is ready
+
+        Returns:
+            bool: True if browser launched successfully
+        """
+        try:
+            log.info("Launching browser with Undetected ChromeDriver...")
+
+            options = self._configure_chrome_options(headless)
+            seleniumwire_options = self._configure_proxy(use_proxy)
+
+            # Launch Chrome with auto-download and fallback mechanism
+            log.info("Initializing Chrome browser...")
+
+            browser_launched = False
+
+            # Approach 1: Try undetected_chromedriver first
+            if not browser_launched:
+                browser_launched = self._try_launch_undetected(options)
+
+            # Approach 2: Try Selenium Wire (if not in executable environment)
+            if not browser_launched and not getattr(sys, "frozen", False):
+                browser_launched = self._try_launch_selenium_wire(
+                    options, seleniumwire_options
+                )
+
+            # Approach 3: Final attempt with basic options
+            if not browser_launched:
+                browser_launched = self._try_launch_minimal()
+
+            if not browser_launched:
+                raise Exception("Browser launch failed - no successful method found")
+
+            # Set timeouts
+            timeout = config.get("browser.timeout", 30000) / 1000  # Convert to seconds
+            self.driver.set_page_load_timeout(timeout)
+            self.driver.implicitly_wait(10)
+
+            # Maximize window
+            self.driver.maximize_window()
+
+            # Enable network tracking (only if Selenium Wire is available)
+            self._enable_network_tracking()
+
+            self.is_running = True
+            log.info("Browser launched successfully")
+
+            # Auto-navigate and login
+            self.auto_login()
+
+            if on_ready:
+                on_ready()
+
+            return True
+
+        except Exception as e:
+            log.error(f"Error launching browser: {e}")
+            self.close()
+            return False
+
+    def _configure_chrome_options(self, headless: bool):
+        """Configure Chrome options"""
+        from selenium.webdriver.chrome.options import Options as ChromeOptions
+
+        options = ChromeOptions()
+
+        # Set headless mode
+        if headless or config.get("browser.headless", False):
+            options.add_argument("--headless=new")
+
+        # Set incognito mode
+        if config.get("browser.incognito", True):
+            options.add_argument("--incognito")
+
+        # Additional options for stealth
+        options.add_argument("--disable-blink-features=AutomationControlled")
+        options.add_argument("--disable-dev-shm-usage")
+        options.add_argument("--no-sandbox")
+        options.add_argument("--disable-gpu")
+        options.add_argument(
+            f"user-agent={config.get('browser.user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')}"
+        )
+
+        # Disable automation flags for stealth
+        options.add_experimental_option("excludeSwitches", ["enable-automation"])
+        options.add_experimental_option("useAutomationExtension", False)
+
+        # Set download path to PDF folder
+        pdf_path = Path("./data/pdf")
+        pdf_path.mkdir(parents=True, exist_ok=True)
+
+        prefs = {
+            "download.default_directory": str(pdf_path.absolute()),
+            "download.prompt_for_download": False,
+            "download.directory_upgrade": True,
+            "safebrowsing.enabled": True,
+        }
+        options.add_experimental_option("prefs", prefs)
+        return options
+
+    def _configure_proxy(self, use_proxy: bool) -> dict:
+        """Configure proxy settings"""
+        seleniumwire_options = {}
+        if use_proxy:
+            log.info("Finding working proxy...")
+            proxy = self.proxy_manager.get_working_proxy()
+            if proxy:
+                # Format proxy for selenium-wire
+                proxy_dict = self.proxy_manager.format_proxy_for_selenium_wire(proxy)
+                if proxy_dict:
+                    seleniumwire_options["proxy"] = proxy_dict
+                    log.info(f"Using validated proxy: {proxy}")
+            else:
+                log.warning("No working proxy found, continuing without proxy")
+        return seleniumwire_options
+
+    def _try_launch_undetected(self, options) -> bool:
+        """Attempt to launch using undetected-chromedriver"""
+        try:
+            log.info("Attempting undetected_chromedriver...")
+
+            # Just log Chrome version for info - no testing
+            self._ensure_chromedriver_available(test_launch=False)
+
+            # CRITICAL: For PyInstaller frozen executables, we must use use_subprocess=False
+            # and avoid any operations that could spawn new processes
+            is_frozen = _is_frozen()
+            if is_frozen:
+                log.info("Running as frozen executable - using subprocess=False mode")
+            
+            # Configure undetected_chromedriver to not spawn subprocess
+            # This prevents the exe from opening new windows
+            version_main = config.get("browser.version_main")
+            if version_main:
+                log.info(f"Using pinned Chrome version: {version_main}")
+
+            self.driver = uc.Chrome(
+                options=options,
+                version_main=version_main,
+                driver_executable_path=None,
+                use_subprocess=False,  # CRITICAL: Prevents new window spawn in PyInstaller
+                suppress_welcome=True,  # Suppress welcome page
+            )
+            log.info("✓ Browser launched with undetected_chromedriver")
+            return True
+        except Exception as e:
+            log.warning(f"Undetected chromedriver failed: {e}")
+            return False
+
+    def _try_launch_selenium_wire(self, options, seleniumwire_options) -> bool:
+        """Attempt to launch using Selenium Wire"""
+        try:
+            log.info("Attempting Selenium Wire...")
+
+            # Use Selenium Wire's Chrome driver directly
+            self.driver = webdriver.Chrome(
+                options=options,
+                seleniumwire_options=seleniumwire_options
+                if seleniumwire_options
+                else {},
+            )
+            log.info("✓ Browser launched with Selenium Wire")
+            return True
+        except Exception as e:
+            log.warning(f"Selenium Wire failed: {e}")
+            return False
+
+    def _try_launch_minimal(self) -> bool:
+        """Attempt to launch with minimal options"""
+        try:
+            log.info("Final attempt with minimal options...")
+
+            # Try with minimal options
+            basic_options = uc.ChromeOptions()
+            basic_options.add_argument("--no-sandbox")
+            basic_options.add_argument("--disable-dev-shm-usage")
+            
+            # Set incognito mode
+            if config.get("browser.incognito", True):
+                basic_options.add_argument("--incognito")
+
+            # CRITICAL: use_subprocess=False prevents new window spawn in PyInstaller
+            version_main = config.get("browser.version_main")
+            if version_main:
+               log.info(f"Using pinned Chrome version for minimal launch: {version_main}")
+
+            self.driver = uc.Chrome(
+                options=basic_options, 
+                version_main=version_main, 
+                use_subprocess=False,
+                suppress_welcome=True,
+            )
+            log.info("✓ Browser launched with minimal options")
+            return True
+        except Exception as e:
+            log.error(f"Minimal launch failed: {e}")
+            return False
+
+    def navigate(self, url: str) -> bool:
+        """
+        Navigate to URL
+
+        Args:
+            url: URL to navigate to
+
+        Returns:
+            bool: True if navigation successful
+        """
+        try:
+            if not self.driver:
+                log.error("Browser not launched")
+                return False
+
+            log.info(f"Navigating to {url}")
+            self.driver.get(url)
+            return True
+
+        except Exception as e:
+            log.error(f"Error navigating to {url}: {e}")
+            return False
+
+    def auto_login(self) -> bool:
+        """
+        Auto-navigate to CoreTax and fill login credentials
+
+        Returns:
+            bool: True if auto-login process successful
+        """
+        try:
+            # Get URLs and credentials from config
+            coretax_url = config.get("urls.CORETAX_URL")
+            coretax_login_url = config.get("urls.CORETAX_URL_LOGIN")
+            
+            # Get credentials based on selected account
+            username = ""
+            password = ""
+            
+            selected_account_name = config.get("coretax.selected_account")
+            accounts = config.get("coretax.accounts", [])
+            
+            if selected_account_name and accounts:
+                for account in accounts:
+                    if account.get("name") == selected_account_name:
+                        username = account.get("username", "")
+                        password = account.get("password", "")
+                        log.info(f"Using credentials for account: {selected_account_name}")
+                        break
+                else:
+                    log.warning(f"Selected account '{selected_account_name}' not found in configuration")
+            else:
+                 log.warning("No account selected or no accounts configured")
+
+            if not coretax_url:
+                log.warning("CORETAX_URL not configured in settings")
+                return False
+
+            # Navigate to CoreTax main page
+            log.info(f"Navigating to CoreTax: {coretax_login_url}")
+            if not self.navigate(coretax_login_url):
+                return False
+
+            # Wait a bit for any redirects
+            time.sleep(2)
+
+            # Check if we're on login page
+            current_url = self.driver.current_url
+            log.info(f"Current URL: {current_url}")
+
+            # If we're on login page and credentials are provided, auto-fill
+            if coretax_login_url and coretax_login_url in current_url:
+                if username and password:
+                    log.info("Login page detected, auto-filling credentials...")
+
+                    # Wait for login form
+                    username_selector = "Username"
+                    password_selector = "password"
+
+                    # Wait for username field
+                    if self.wait_for_element(username_selector, by=By.ID, timeout=10):
+                        log.info("Filling username...")
+                        self.fill(username_selector, username, by=By.ID)
+
+                        # Fill password
+                        log.info("Filling password...")
+                        self.fill(password_selector, password, by=By.ID)
+
+                        log.info("Credentials filled successfully.")
+
+                else:
+                    log.info("Login page detected but credentials not configured")
+                    return True
+            else:
+                log.info("Not on login page, manual login may be required")
+                return True
+
+            return True
+
+        except Exception as e:
+            log.error(f"Error in auto_login: {e}")
+            return False
+
+    def wait_for_element(
+        self, selector: str, by: By = By.CSS_SELECTOR, timeout: int = 30
+    ) -> bool:
+        """
+        Wait for element to appear
+
+        Args:
+            selector: Selector string
+            by: Selenium By method (default CSS_SELECTOR)
+            timeout: Timeout in seconds
+
+        Returns:
+            bool: True if element appeared
+        """
+        try:
+            if not self.driver:
+                return False
+
+            WebDriverWait(self.driver, timeout).until(
+                EC.presence_of_element_located((by, selector))
+            )
+            return True
+
+        except TimeoutException:
+            log.error(f"Timeout waiting for element: {selector}")
+            return False
+        except Exception as e:
+            log.error(f"Error waiting for element {selector}: {e}")
+            return False
+
+    def click(self, selector: str, by: By = By.CSS_SELECTOR) -> bool:
+        """
+        Click element
+
+        Args:
+            selector: Selector string
+            by: Selenium By method (default CSS_SELECTOR)
+
+        Returns:
+            bool: True if click successful
+        """
+        try:
+            if not self.driver:
+                return False
+
+            element = self.driver.find_element(by, selector)
+            element.click()
+            return True
+
+        except NoSuchElementException:
+            log.error(f"Element not found: {selector}")
+            return False
+        except Exception as e:
+            log.error(f"Error clicking {selector}: {e}")
+            return False
+
+    def fill(self, selector: str, value: str, by: By = By.CSS_SELECTOR) -> bool:
+        """
+        Fill input field
+
+        Args:
+            selector: Selector string
+            value: Value to fill
+            by: Selenium By method (default CSS_SELECTOR)
+
+        Returns:
+            bool: True if fill successful
+        """
+        try:
+            if not self.driver:
+                return False
+
+            element = self.driver.find_element(by, selector)
+            element.clear()
+            element.send_keys(value)
+            return True
+
+        except NoSuchElementException:
+            log.error(f"Element not found: {selector}")
+            return False
+        except Exception as e:
+            log.error(f"Error filling {selector}: {e}")
+            return False
+
+    def get_page(self):
+        """
+        Get current driver instance (for compatibility with existing actions)
+
+        Returns:
+            Selenium WebDriver instance
+        """
+        return self.driver
+
+
+
+    def _ensure_chromedriver_available(self, test_launch=False):
+        """Ensure chromedriver is available, download if needed (NO TESTING)"""
+        try:
+            log.info("Checking chromedriver availability (no test launch)...")
+
+            # Get Chrome version for logging purposes only
+            chrome_version = self._get_chrome_version()
+            if chrome_version:
+                log.info(f"Detected Chrome version: {chrome_version}")
+            else:
+                log.warning("Could not detect Chrome version")
+
+            # Just log that we're ready - let undetected_chromedriver handle download automatically
+            log.info(
+                "ChromeDriver will be downloaded automatically by undetected_chromedriver if needed"
+            )
+
+        except Exception as e:
+            log.warning(f"Error in chromedriver availability check: {e}")
+            # Continue anyway - undetected_chromedriver will handle it
+
+    def _get_chrome_version(self):
+        """Get installed Chrome version"""
+        try:
+            import re
+            import subprocess
+
+            # Try different methods to get Chrome version
+            version_commands = [
+                # Windows
+                [
+                    "reg",
+                    "query",
+                    "HKEY_CURRENT_USER\\Software\\Google\\Chrome\\BLBeacon",
+                    "/v",
+                    "version",
+                ],
+                [
+                    "powershell",
+                    "-command",
+                    '(Get-Item "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe").VersionInfo.ProductVersion',
+                ],
+                [
+                    "powershell",
+                    "-command",
+                    '(Get-Item "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe").VersionInfo.ProductVersion',
+                ],
+                # Cross-platform
+                ["google-chrome", "--version"],
+                ["chrome", "--version"],
+                ["chromium", "--version"],
+            ]
+
+            for cmd in version_commands:
+                try:
+                    result = subprocess.run(
+                        cmd, capture_output=True, text=True, timeout=10
+                    )
+                    if result.returncode == 0:
+                        output = result.stdout.strip()
+                        # Extract version number
+                        version_match = re.search(r"(\d+\.\d+\.\d+\.\d+)", output)
+                        if version_match:
+                            version = version_match.group(1)
+                            major_version = version.split(".")[0]
+                            log.debug(
+                                f"Found Chrome version: {version} (major: {major_version})"
+                            )
+                            return major_version
+                except Exception:
+                    continue
+
+            log.warning("Could not detect Chrome version using standard methods")
+            return None
+
+        except Exception as e:
+            log.error(f"Error getting Chrome version: {e}")
+            return None
+
+    # Manual download methods commented out to prevent recursion issues
+    # Let undetected_chromedriver handle all downloads automatically
+
+    def _manual_chromedriver_download(self, chrome_version=None):
+        """Disabled - let undetected_chromedriver handle downloads"""
+        log.info("Manual chromedriver download disabled - using automatic download")
+        pass
+
+    def _download_and_extract_driver(self, download_url, drivers_dir):
+        """Disabled - let undetected_chromedriver handle downloads"""
+        log.info("Manual driver extraction disabled - using automatic download")
+        pass
+
+    def _force_download_chromedriver(self):
+        """Disabled - let undetected_chromedriver handle downloads"""
+        log.info("Force download disabled - using automatic download")
+        pass
+
+    def _enable_network_tracking(self):
+        """Enable network request/response tracking using Selenium Wire"""
+        try:
+            # Check if Selenium Wire is available
+            if not hasattr(self.driver, "requests"):
+                log.info("Selenium Wire not available - network tracking disabled")
+                log.info("Using undetected_chromedriver without network capture")
+                return
+
+            log.info("Enabling network tracking...")
+
+            # Selenium Wire automatically captures all requests/responses
+            # We just need to set up the response interceptor
+            def response_interceptor(request, response):
+                # Store responses for API endpoints we're interested in
+                if response:
+                    url = request.url
+                    # Log all requests for debugging
+                    log.debug(f"Request intercepted: {url}")
+
+                    # Store the response data for invoice list endpoints
+                    if "outputinvoice/list" in url or "inputinvoice/list" in url:
+                        try:
+                            body = None
+                            if hasattr(response, "body"):
+                                body = response.body
+                                log.debug(
+                                    f"Body captured: {len(body) if body else 0} bytes"
+                                )
+                            else:
+                                log.warning("Response has no body attribute")
+
+                            headers = {}
+                            if hasattr(response, "headers"):
+                                headers = dict(response.headers)
+                                log.debug(f"Headers captured: {len(headers)} items")
+
+                            self.network_responses[url] = {
+                                "url": url,
+                                "status": response.status_code,
+                                "body": body,
+                                "headers": headers,
+                                "timestamp": time.time(),
+                            }
+                            log.info(
+                                f"✓ Captured response from: {url} (status: {response.status_code}, body: {len(body) if body else 0} bytes)"
+                            )
+                        except Exception as e:
+                            log.error(f"Error storing response: {e}", exc_info=True)
+
+            # Set the response interceptor
+            self.driver.response_interceptor = response_interceptor
+            log.info("Network tracking enabled successfully")
+
+        except Exception as e:
+            log.warning(f"Network tracking setup failed: {e}")
+            log.info("Continuing without network tracking")
+
+    def get_latest_response(self, url_pattern: str) -> Optional[dict]:
+        """
+        Get the latest network response matching URL pattern
+
+        Args:
+            url_pattern: URL pattern to match (e.g., 'outputinvoice/list')
+
+        Returns:
+            dict: Response data or None if not found
+        """
+        try:
+            # First try from intercepted responses
+            matching_responses = [
+                resp
+                for url, resp in self.network_responses.items()
+                if url_pattern in url
+            ]
+
+            if matching_responses:
+                # Sort by timestamp and get the latest
+                latest = max(matching_responses, key=lambda x: x["timestamp"])
+                log.debug(f"Found response in intercepted cache: {latest['url']}")
+                log.debug(
+                    f"Body size: {len(latest['body']) if latest['body'] else 0} bytes"
+                )
+                return latest
+
+            # Fallback: Try to get from Selenium Wire request history
+            log.debug("Trying to get response from Selenium Wire request history...")
+            if hasattr(self.driver, "requests"):
+                for request in reversed(self.driver.requests):
+                    if url_pattern in request.url and request.response:
+                        log.info(f"Found response in request history: {request.url}")
+                        body = (
+                            request.response.body
+                            if hasattr(request.response, "body")
+                            else None
+                        )
+                        log.debug(
+                            f"Body size from history: {len(body) if body else 0} bytes"
+                        )
+                        return {
+                            "url": request.url,
+                            "status": request.response.status_code,
+                            "body": body,
+                            "headers": dict(request.response.headers)
+                            if hasattr(request.response, "headers")
+                            else {},
+                            "timestamp": time.time(),
+                        }
+
+            log.debug(f"No response found for pattern: {url_pattern}")
+            return None
+
+        except Exception as e:
+            log.error(f"Error getting latest response: {e}", exc_info=True)
+            return None
+
+    def clear_network_responses(self):
+        """Clear stored network responses"""
+        count = len(self.network_responses)
+        self.network_responses.clear()
+        log.debug(f"Network responses cleared ({count} items removed)")
+
+    def clear_request_history(self):
+        """Clear Selenium Wire request history"""
+        try:
+            if hasattr(self.driver, "requests"):
+                del self.driver.requests
+                log.info("Request history cleared")
+            else:
+                log.warning("Driver does not have request history")
+        except Exception as e:
+            log.error(f"Error clearing request history: {e}")
+
+    def get_all_requests(self, url_pattern: str = None) -> list:
+        """
+        Get all requests from Selenium Wire history
+
+        Args:
+            url_pattern: Optional pattern to filter URLs
+
+        Returns:
+            list: List of request URLs
+        """
+        try:
+            if not hasattr(self.driver, "requests"):
+                return []
+
+            if url_pattern:
+                return [
+                    req.url for req in self.driver.requests if url_pattern in req.url
+                ]
+            else:
+                return [req.url for req in self.driver.requests]
+
+        except Exception as e:
+            log.error(f"Error getting requests: {e}")
+            return []
+
+    def is_network_tracking_available(self) -> bool:
+        """
+        Check if network tracking is available
+
+        Returns:
+            bool: True if Selenium Wire is working
+        """
+        return hasattr(self.driver, "requests") if self.driver else False
+
+    def wait_for_network_response(
+        self, url_pattern: str, timeout: int = 30
+    ) -> Optional[dict]:
+        """
+        Wait for a network response matching URL pattern
+
+        Args:
+            url_pattern: URL pattern to match
+            timeout: Timeout in seconds
+
+        Returns:
+            dict: Response data or None if timeout
+        """
+        try:
+            start_time = time.time()
+            last_check_time = start_time
+
+            log.info(f"Waiting for response matching: {url_pattern}")
+
+            while time.time() - start_time < timeout:
+                response = self.get_latest_response(url_pattern)
+                if response:
+                    log.info(f"Response found after {time.time() - start_time:.2f}s")
+                    return response
+
+                # Log progress every 5 seconds
+                current_time = time.time()
+                if current_time - last_check_time >= 5:
+                    elapsed = current_time - start_time
+                    log.debug(f"Still waiting... ({elapsed:.0f}s / {timeout}s)")
+
+                    # Debug: Check request history
+                    if hasattr(self.driver, "requests"):
+                        recent_urls = [
+                            req.url for req in list(self.driver.requests)[-5:]
+                        ]
+                        log.debug(f"Recent requests: {recent_urls}")
+
+                    last_check_time = current_time
+
+                time.sleep(0.5)
+
+            log.warning(f"Timeout waiting for response matching: {url_pattern}")
+
+            # Final debug info
+            if hasattr(self.driver, "requests"):
+                all_urls = [
+                    req.url for req in self.driver.requests if url_pattern in req.url
+                ]
+                if all_urls:
+                    log.warning(
+                        f"Found {len(all_urls)} matching requests but no valid response"
+                    )
+                else:
+                    log.warning(f"No requests found matching pattern: {url_pattern}")
+
+            return None
+
+        except Exception as e:
+            log.error(f"Error waiting for network response: {e}")
+            return None
+
+    def close(self):
+        """Close browser and cleanup"""
+        try:
+            log.info("Closing browser...")
+
+            if self.driver:
+                self.driver.quit()
+
+            self.is_running = False
+            self.network_responses.clear()
+            log.info("Browser closed")
+
+        except Exception as e:
+            log.error(f"Error closing browser: {e}")
+
+    def __enter__(self):
+        """Context manager entry"""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit"""
+        self.close()

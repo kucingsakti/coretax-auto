@@ -1,0 +1,72 @@
+# CoreTax Auto Configuration File
+
+# Proxy settings
+proxy:
+  # Manual proxy (leave empty to use auto-fetched proxy list)
+  # Format: ip:port or ip:port:username:password
+  manual: ""  # Example: "123.45.67.89:8080" or "proxy.example.com:8080:user:pass"
+
+  # Auto-fetch proxy settings
+  url: "https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/http.txt"
+  timeout: 5  # seconds to test proxy
+  max_attempts: 10  # how many proxies to test before giving up
+
+# Browser settings
+browser:
+  version_main: 144  # Pin Chrome major version used by undetected-chromedriver
+  headless: false  # Set to true to run browser in background
+  incognito: true  # Set to true to run browser in incognito mode
+  timeout: 30000  # milliseconds
+  download_path: "./data"
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+  # Note: Application will automatically use system installed Chrome browser
+
+# Application settings
+app:
+  log_level: "INFO"
+  theme: "blue"
+  appearance: "dark"
+
+update:
+  path: '\\10.44.2.254\updates\coretax-auto'
+
+export:
+  json_indent: 2
+  xlsx_sheet_name: "CoreTax Data"
+  date_format: "%Y-%m-%d %H:%M:%S"
+
+# CoreTax URL settings
+urls:
+  CORETAX_URL: "https://coretaxdjp.pajak.go.id/"
+  CORETAX_URL_LOGIN: "https://coretaxdjp.pajak.go.id/identityproviderportal/Account/Login"
+  CORETAX_URL_LIST_PK: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputinvoice/list"
+  CORETAX_URL_LIST_PM: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/inputinvoice/list"
+  CORETAX_URL_PK_DETAIL: "https://coretaxdjp.pajak.go.id/e-invoice-portal/id-ID/edit-output-invoice/"
+  CORETAX_URL_PK_DETAIL_VIEW: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputinvoice/view"
+  CORETAX_URL_PM_DETAIL: "https://coretaxdjp.pajak.go.id/e-invoice-portal/id-ID/edit-input-invoice/"
+  CORETAX_URL_PM_DETAIL_VIEW: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/inputinvoice/view"
+
+# Validation timing settings for NIK/NPWP validation
+validation:
+  # Timeout for waiting Name field to change (random between min and max)
+  name_field_timeout_min: 5    # seconds (minimum)
+  name_field_timeout_max: 10   # seconds (maximum)
+  
+  # Delay between validations (random between min and max)
+  inter_validation_delay_min: 0.3  # seconds
+  inter_validation_delay_max: 1.0  # seconds
+  
+  # Delay before/after input operations (random between min and max)
+  input_delay_min: 2.0  # seconds
+  input_delay_max: 3.0  # seconds
+  
+  # Timeout for popup check (fixed value)
+  popup_check_timeout: 3  # seconds
+  
+  # Polling frequency for field change detection (fixed value)
+  poll_frequency: 0.3  # seconds
+
+# Credential settings
+credentials:
+  username: ""
+  password: ""

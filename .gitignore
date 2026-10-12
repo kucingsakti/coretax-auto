@@ -1,0 +1,148 @@
+# =========================================
+# Python
+# =========================================
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# =========================================
+# Virtual Environment
+# =========================================
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# =========================================
+# PyInstaller
+# =========================================
+*.manifest
+*.spec
+
+# =========================================
+# IDE / Editor
+# =========================================
+# PyCharm
+.idea/
+
+# VS Code
+.vscode/
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+
+# =========================================
+# Logs & Databases
+# =========================================
+*.log
+*.sql
+*.sqlite
+*.db
+logs/
+
+# =========================================
+# Project Specific
+# =========================================
+# Data directory (downloads, exports)
+data/
+output/
+downloads/
+
+# Sensitive configuration (contains credentials!)
+config/*.yaml
+config/*.yaml.bak*
+
+# Keep example config
+!config/settings.yaml.example
+
+# Browser profiles & cache
+chrome-profile/
+browser-data/
+selenium-wire-temp/
+
+# ChromeDriver
+chromedriver
+chromedriver.exe
+
+# =========================================
+# OS Generated
+# =========================================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+
+# =========================================
+# Testing
+# =========================================
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# =========================================
+# Jupyter Notebooks
+# =========================================
+.ipynb_checkpoints
+
+# =========================================
+# mypy
+# =========================================
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# =========================================
+# Misc
+# =========================================
+*.bak
+*.tmp
+*.temp
+*.bak_migration
+*.zip
