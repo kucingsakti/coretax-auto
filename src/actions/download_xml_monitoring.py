@@ -17,6 +17,7 @@ from selenium.webdriver.common.keys import Keys
 from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
+from src.utils.download_watch import list_completed_files, wait_for_new_file
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
 
@@ -87,11 +88,6 @@ class DownloadXMLMonitoringAction(BaseAction):
             if not self._process_xml_monitoring_pages():
                 return False
 
-            # Merge files if needed
-            if self.downloaded_files:
-                self.update_progress("Menggabungkan file Excel...", 90)
-                self._merge_files()
-
             self.update_progress(
                 f"Selesai! Total {len(self.downloaded_files)} file Excel diunduh", 100
             )
@@ -117,6 +113,8 @@ class DownloadXMLMonitoringAction(BaseAction):
                 time.sleep(5)
             except Exception as e:
                 log.error(f"Failed navigation to Dashboard: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman Dashboard", 0)
+                return False
 
             # 2. Navigation Step 2: Target Page
             try:
@@ -142,6 +140,8 @@ class DownloadXMLMonitoringAction(BaseAction):
                 time.sleep(5)
             except Exception as e:
                 log.error(f"Failed navigation to Target Page: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman target", 0)
+                return False
 
             time.sleep(3)
 
@@ -185,8 +185,9 @@ class DownloadXMLMonitoringAction(BaseAction):
                 except Exception as e:
                     log.error(f"Failed to apply filters: {e}")
                     self.update_progress(
-                        "Gagal menerapkan filter, mencoba lanjut...", 25
+                        "ERROR: Gagal menerapkan filter masa pajak, proses dihentikan", 0
                     )
+                    return False
 
             # 4. Always Refresh to load data
             self.update_progress("Merefresh data...", 25)
@@ -336,17 +337,23 @@ class DownloadXMLMonitoringAction(BaseAction):
             return None
 
     def _process_xml_monitoring_pages(self):
-        """Process multiple pages for XML monitoring"""
+        """Process multiple pages for XML monitoring.
+
+        Returns True only when all pages were processed (normal end when there
+        is no next page). Any failure or Stop returns False. Downloaded files
+        are merged in `finally`, including on failure or Stop.
+        """
         try:
             page_number = 1
-            
+
             while True:
                 if self.is_stop_requested():
                     log.info("Stop requested, terminating process...")
                     return False
 
                 self.update_progress(
-                    f"Memproses halaman {page_number}...", 40 + (page_number * 5)
+                    f"Memproses halaman {page_number}...",
+                    min(40 + (page_number * 5), 85),
                 )
 
                 if self._is_xml_monitoring_panel_open():
@@ -354,7 +361,8 @@ class DownloadXMLMonitoringAction(BaseAction):
                         "Panel XML Monitoring terbuka, menunggu user klik View...", 45
                     )
                     if not self._wait_for_view_button_click():
-                        break
+                        self.update_progress("ERROR: Klik View tidak terdeteksi", 0)
+                        return False
                 else:
                     # Wait for table to load
                     if not self.wait_for_element("table tbody", timeout=10000):
@@ -365,14 +373,19 @@ class DownloadXMLMonitoringAction(BaseAction):
                                 45,
                             )
                             if not self._wait_for_view_button_click():
-                                break
+                                self.update_progress(
+                                    "ERROR: Klik View tidak terdeteksi", 0
+                                )
+                                return False
                         else:
+                            self.update_progress("ERROR: Tabel tidak ditemukan", 0)
                             return False
-
-                    # Wait for user to click View button and modal to appear
-                    self.update_progress("Menunggu user klik View...", 45)
-                    if not self._wait_for_view_button_click():
-                        break
+                    else:
+                        # Wait for user to click View button and modal to appear
+                        self.update_progress("Menunggu user klik View...", 45)
+                        if not self._wait_for_view_button_click():
+                            self.update_progress("ERROR: Klik View tidak terdeteksi", 0)
+                            return False
 
                 modal_ready = self._wait_for_modal()
                 if not modal_ready:
@@ -381,7 +394,8 @@ class DownloadXMLMonitoringAction(BaseAction):
                             "Modal p-panel terdeteksi, lanjut ke proses download Excel"
                         )
                     else:
-                        break
+                        self.update_progress("ERROR: Modal Message Detail tidak muncul", 0)
+                        return False
 
                 # User will click "Start Process" manually
                 # Wait a moment for user to complete the action
@@ -390,7 +404,8 @@ class DownloadXMLMonitoringAction(BaseAction):
 
                 # Download Excel from modal
                 if not self._download_excel_from_modal():
-                    break
+                    self.update_progress("ERROR: Gagal mengunduh file Excel", 0)
+                    return False
 
                 # Close modal if still open
                 self._close_modal()
@@ -399,16 +414,18 @@ class DownloadXMLMonitoringAction(BaseAction):
                 has_next = self.navigate_next_page()
                 if not has_next:
                     log.info("No more pages to process")
-                    break
+                    return True
 
                 page_number += 1
                 time.sleep(2)
 
-            return True
-
         except Exception as e:
             log.error(f"Error processing pages: {e}")
             return False
+        finally:
+            if self.downloaded_files:
+                self.update_progress("Menggabungkan file Excel...", 90)
+                self._merge_files()
 
     def _wait_for_modal(self, timeout=120):
         """Wait for modal with header='Message Detail' to appear"""
@@ -423,8 +440,7 @@ class DownloadXMLMonitoringAction(BaseAction):
                 'p-panel[header*="Message Detail"]',
                 'div.p-panel[header*="Message Detail"]',
                 
-                # Strategy 2: Header text contains
-                'p-panel-header:contains("Message Detail")',
+                # Strategy 2: Panel header
                 '.p-panel-header',
                 
                 # Strategy 3: Generic modal/dialog
@@ -575,13 +591,19 @@ class DownloadXMLMonitoringAction(BaseAction):
                     continue
             
             if excel_btn:
-                # Capture initial file count
-                initial_count = len([f for f in self.xlsx_dir.glob("*.xlsx") if f.is_file()])
-                
+                # Snapshot existing files before the click
+                before = list_completed_files(self.xlsx_dir, ".xlsx")
+
                 excel_btn.click()
-                
+
                 # Wait for download
-                new_file = self._wait_for_new_file(initial_count)
+                new_file = wait_for_new_file(
+                    self.xlsx_dir,
+                    ".xlsx",
+                    before,
+                    60,
+                    self.is_stop_requested,
+                )
                 if new_file:
                     renamed_path = self._rename_downloaded_file(new_file)
                     if renamed_path:
@@ -688,30 +710,6 @@ class DownloadXMLMonitoringAction(BaseAction):
         except Exception as e:
             log.error(f"Error closing modal: {e}")
             return False
-
-    def _wait_for_new_file(self, initial_count, timeout=60):
-        """Wait for new file to appear in download directory"""
-        try:
-            start = time.time()
-            while time.time() - start < timeout:
-                current = [f for f in self.xlsx_dir.glob("*.xlsx") if not f.name.startswith("~$")]
-                if len(current) > initial_count:
-                    # Get newest file
-                    file = max(current, key=lambda f: f.stat().st_mtime)
-                    
-                    # Check temp files
-                    temps = list(self.xlsx_dir.glob("*.crdownload")) + list(self.xlsx_dir.glob("*.tmp"))
-                    if not temps:
-                        return file
-                
-                if self.is_stop_requested():
-                    return None
-                    
-                time.sleep(1)
-            return None
-        except Exception as e:
-            log.error(f"Error waiting for new file: {e}")
-            return None
 
     def _rename_downloaded_file(self, original_path: Path) -> Path:
         """Rename downloaded file with standard convention"""
