@@ -1,0 +1,58 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+CoreTax Auto is a Windows desktop app (CustomTkinter GUI) that drives a real Chrome browser with Selenium to automate the Indonesian tax portal CoreTax (`coretaxdjp.pajak.go.id`). It downloads invoice PDFs, XLSX exports and XML monitoring files, extracts invoice lists and details to JSON/XLSX, bulk-validates NIK/NPWP numbers and checks import results. User-facing strings and log messages are mostly in Indonesian.
+
+## Commands
+
+```bash
+# Setup (Windows): creates venv, installs deps, makes data/ and logs/, copies config example
+setup.bat
+
+# Run the app
+run.bat                      # activates venv and runs main.py
+venv\Scripts\python main.py  # direct
+
+# Publish a release to Cloudflare R2 (zips a directory, uploads it, writes latest.json manifest)
+python src/upload_to_r2.py <artifact-file-or-dir> --version 1.0.17 --notes "..." [--dry-run] [--generate-only] [--write-local-manifest]
+```
+
+The repo has no test suite and no lint config. You can only check behavior by running the GUI against a live CoreTax login. Running from source needs Google Chrome installed. On Linux, tkinter also needs `python3-tk`.
+
+## Architecture
+
+**Entry and threading.** `main.py` → `src/gui/app.py:run_app()` → `CoreTaxAutoGUI` (one ~2800-line class with tabs: CoreTax actions, Cek NIK/NPWP, XML parser, Cek Import, Settings). Long work runs in `threading.Thread(daemon=True)`. UI updates from worker threads must go through `self.after(0, ...)`. The `NotificationManager` (`src/gui/notifications/`) marshals its own calls onto the UI thread.
+
+**Actions (`src/actions/`).** Each automation is a `BaseAction` subclass constructed with `(tax_type, driver, browser_controller=..., ...)` that implements `execute() -> bool`. Actions report progress via `update_progress(msg, pct)`, which calls the GUI's callback. They must poll `is_stop_requested()` in loops so the Stop button works. To add a main-tab action, you need to:
+1. Write the subclass.
+2. Add an `ActionType` enum value in `src/models/enums.py`. The GUI matches the dropdown selection to the enum by its `.value` string.
+3. Add a branch to `CoreTaxAutoGUI.create_action()`.
+4. Add it to the dropdown action list in `create_coretax_tab()`.
+
+NIK/NPWP, Cek Import and offline PDF rename have their own tabs and construct their actions directly.
+
+**Browser (`src/core/browser_controller.py`).** `launch()` tries three strategies in order:
+1. `undetected_chromedriver`
+2. Selenium Wire (skipped when frozen)
+3. Minimal `uc.Chrome`
+
+All three use `use_subprocess=False`, which is required for PyInstaller builds. `browser.version_main` pins the Chrome major version and must match the installed Chrome. After launch, it auto-logs in with the account chosen in `coretax.selected_account` / `coretax.accounts`.
+
+Network capture (`get_latest_response`, `wait_for_network_response`) only works when the driver is Selenium Wire (`is_network_tracking_available()` checks `hasattr(driver, "requests")`). Because undetected_chromedriver normally wins the launch, actions must not assume network capture exists. Most of them scrape the PrimeNG DOM (`p-datatable`, `p-paginator-next`) and use `driver.execute_script`.
+
+**Config (`src/core/config.py`).** A module-level singleton `config`, loaded at import time. Built-in defaults are deep-merged with `config/settings.yaml`, which falls back to `settings.yaml.example` if the yaml is missing. Paths resolve relative to the executable directory when frozen, else the project root. Access values with dot keys: `config.get("browser.version_main")`.
+- `settings.yaml` is gitignored and holds credentials and R2 keys.
+- The Settings tab's `save_settings()` writes the **entire merged config**, defaults included, back to `settings.yaml`.
+- Credentials actually live under `coretax.accounts`. The `credentials:` block in the example file is unused.
+- CoreTax API/page URLs come from the `urls.*` keys.
+
+**Updates and versioning.** The version lives only in `src/__init__.py` (`__version__`). `src/core/updater.py` reads `latest.json` from R2: first the `update.r2.public_custom_domain` URL, then authenticated boto3 using `update.r2.endpoint_url`, `access_key`, `secret_key` and `bucket_name`. It falls back to the `update.path` network share and compares versions with `packaging.version`. It installs by writing a batch script that replaces files and restarts the app. `config/latest.json` is a local copy of the published manifest.
+
+**Utilities.** `src/utils/logger.py` exposes `log` (loguru, falling back to stdlib logging) and writes to `logs/`. `DataHandler` writes outputs under `data/{json,xlsx,pdf}`. `validation_timing.py` provides the randomized delays for NIK/NPWP validation (`validation.*` config). `xml_parser.py` parses CoreTax import-error XML for the XML parser tab.
+
+## Stale documentation
+
+`README.txt` describes directories that don't exist in this repo (`build_tools/`, `releases/`, `documentation/`, `scripts/`). `src/docs/CONTRIBUTING.md` and other files in `src/docs/` mention Playwright. The app now uses Selenium / undetected-chromedriver only, though `ProxyManager` still has a leftover `format_proxy_for_playwright`. Trust the code over these docs.

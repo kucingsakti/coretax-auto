@@ -53,13 +53,21 @@ class GetDataAction(BaseAction):
         Returns:
             bool: True if successful
         """
-        try:
-            # Try network capture method first if available
-            if self.browser_controller:
-                log.info("Using network capture method for data extraction")
-                return self.execute_with_network_capture()
+        # Try network capture method first if available
+        if self.browser_controller:
+            log.info("Using network capture method for data extraction")
+            return self.execute_with_network_capture()
 
-            # Fallback to HTML table extraction
+        return self.execute_with_html_extraction()
+
+    def execute_with_html_extraction(self) -> bool:
+        """
+        Execute data extraction by scraping the HTML table
+
+        Returns:
+            bool: True if successful
+        """
+        try:
             log.info("Using HTML table extraction method")
 
             self.update_progress("Mencari tabel data...", 10)
@@ -122,7 +130,7 @@ class GetDataAction(BaseAction):
         try:
             if not self.browser_controller:
                 log.error("Browser controller not provided, cannot use network capture")
-                return self.execute()  # Fallback to regular extraction
+                return self.execute_with_html_extraction()
 
             # Check if network tracking is available
             if not self.browser_controller.is_network_tracking_available():
@@ -130,7 +138,7 @@ class GetDataAction(BaseAction):
                     "Network tracking not available, falling back to HTML extraction"
                 )
                 log.warning("Browser was not launched with Selenium Wire")
-                return self.execute()  # Fallback to regular extraction
+                return self.execute_with_html_extraction()
 
             # Clear previous responses to start fresh
             self.browser_controller.clear_network_responses()
