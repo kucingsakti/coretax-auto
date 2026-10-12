@@ -46,3 +46,38 @@ def test_empty_inputs_return_empty():
 
 def test_bool_not_treated_as_number():
     assert CekNikNpwpAction.clean_nik_data(True) == ""
+
+
+def test_nik_string_float_suffix_keeps_precision():
+    assert CekNikNpwpAction.clean_nik_data("9201234567890123.0") == "9201234567890123"
+
+
+def _run_execute(monkeypatch, fake_driver, rows):
+    import time
+    monkeypatch.setattr(time, "sleep", lambda *_: None)
+    action = CekNikNpwpAction(None, fake_driver, rows)
+    calls = []
+
+    def fake_validate(id_number, previous_name):
+        calls.append(id_number)
+        return True, "NAMA"
+
+    monkeypatch.setattr(action, "validate_id_on_website", fake_validate)
+    monkeypatch.setattr(action, "_clear_all_fields", lambda: True)
+    assert action.execute() is True
+    return calls
+
+
+def test_execute_uses_valid_npwp_when_nik_malformed(monkeypatch, fake_driver):
+    rows = [{"nik": "12345", "npwp": "123456789012345", "status": "Pending", "nama": ""}]
+    calls = _run_execute(monkeypatch, fake_driver, rows)
+    assert calls == ["123456789012345"]
+    assert rows[0]["status"] == "Valid"
+
+
+def test_execute_skips_website_for_malformed_only(monkeypatch, fake_driver):
+    rows = [{"nik": "12345", "npwp": "", "status": "Pending", "nama": ""}]
+    calls = _run_execute(monkeypatch, fake_driver, rows)
+    assert calls == []
+    assert rows[0]["status"] == "Invalid"
+    assert rows[0]["validation_result"] == "Invalid"

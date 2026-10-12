@@ -7,6 +7,7 @@ from src.utils.logger import log
 from src.utils.validation_timing import ValidationTimingConfig
 from src.core.config import config
 import numbers
+import re
 import time
 import random
 
@@ -127,8 +128,13 @@ class CekNikNpwpAction(BaseAction):
                 nik = item.get('nik', '')
                 npwp = item.get('npwp', '')
 
-                # Use NIK if available, otherwise use NPWP
-                id_number = nik if nik else npwp
+                # Pick the ID by format: a malformed ID is never sent to the website
+                if nik and self.validate_nik(nik):
+                    id_number = nik
+                elif npwp and self.validate_npwp(npwp):
+                    id_number = npwp
+                else:
+                    id_number = ""
 
                 # Check if already valid and skip if requested
                 if item.get('status') == 'Valid':
@@ -144,8 +150,16 @@ class CekNikNpwpAction(BaseAction):
                     continue
 
                 if not id_number:
-                    log.warning(f"SEQUENTIAL PROCESSING: Entry {idx + 1}/{total_items} - No NIK or NPWP found, skipping")
-                    item['validation_result'] = 'Skipped - No ID'
+                    if nik or npwp:
+                        log.warning(f"SEQUENTIAL PROCESSING: Entry {idx + 1}/{total_items} - Format NIK/NPWP tidak valid, dilewati")
+                        item['validation_result'] = 'Invalid'
+                        item['status'] = 'Invalid'
+                        item['nama'] = ''
+                        invalid_count += 1
+                        validated_count += 1
+                    else:
+                        log.warning(f"SEQUENTIAL PROCESSING: Entry {idx + 1}/{total_items} - No NIK or NPWP found, skipping")
+                        item['validation_result'] = 'Skipped - No ID'
                     validation_in_progress = False
                     continue
 
@@ -1523,17 +1537,21 @@ class CekNikNpwpAction(BaseAction):
         if not str_value or str_value.lower() in ['nan', 'none', 'null']:
             return ""
 
-        # Remove decimal point and trailing zeros for numeric values
-        # This handles cases like "1234567890123456.0" -> "1234567890123456"
+        # Strings such as "9201234567890123.0": strip ".0" textually, because
+        # float() would lose precision above 2**53 and change the identifier.
+        if isinstance(value, str):
+            m = re.fullmatch(r"(\d+)\.0+", str_value)
+            if m:
+                return m.group(1)
+            return str_value
+
+        # Real float values (e.g. from pandas): whole numbers become int strings
         if '.' in str_value:
-            # Check if it's a float with only zeros after decimal
             try:
                 float_val = float(str_value)
                 if float_val == int(float_val):
-                    # It's a whole number, return as integer string
                     return str(int(float_val))
             except (ValueError, OverflowError):
-                # Not a valid float, keep as string but remove trailing .0
                 if str_value.endswith('.0'):
                     return str_value[:-2]
 
