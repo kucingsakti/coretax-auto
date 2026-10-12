@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import hashlib
 import json
 import mimetypes
 import os
@@ -10,7 +12,7 @@ import re
 import sys
 import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import boto3
 from botocore.config import Config as BotoConfig
@@ -28,7 +30,23 @@ from src.utils.logger import log
 
 
 DEFAULT_PREFIX = "coretax-auto"
-DEFAULT_ZIP_EXCLUDES = ["venv", "dist"]
+DEFAULT_ZIP_EXCLUDES = [
+    "venv",
+    ".venv",
+    "dist",
+    ".git",
+    "__pycache__",
+    "*.pyc",
+    ".ruff_cache",
+    ".pytest_cache",
+    "logs",
+    "data",
+    "config/settings.yaml",
+    "config/*.bak*",
+    ".env",
+    "update_installer.bat",
+    "tests",
+]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -155,14 +173,29 @@ def generate_zip_from_directory(source_dir: Path, zip_path: Path) -> Path:
     return generate_zip_from_directory_with_excludes(source_dir, zip_path, [])
 
 
-def normalize_excludes(excludes: list[str]) -> set[str]:
-    """Normalize exclude names for matching against path segments."""
-    normalized: set[str] = set()
+def normalize_excludes(excludes: list[str]) -> list[str]:
+    """Normalize exclude patterns (strip whitespace and surrounding slashes)."""
+    normalized: list[str] = []
     for item in excludes:
-        cleaned = item.strip().strip("/\\")
-        if cleaned:
-            normalized.add(cleaned)
+        cleaned = item.strip().replace("\\", "/").strip("/")
+        if cleaned and cleaned not in normalized:
+            normalized.append(cleaned)
     return normalized
+
+
+def should_exclude(relative_path: PurePosixPath, patterns: list[str]) -> bool:
+    """Return True if the path matches any pattern.
+
+    A pattern matches the full posix path or any single path segment (fnmatch).
+    """
+    full = relative_path.as_posix()
+    parts = relative_path.parts
+    for pattern in patterns:
+        if fnmatch.fnmatchcase(full, pattern):
+            return True
+        if any(fnmatch.fnmatchcase(part, pattern) for part in parts):
+            return True
+    return False
 
 
 def generate_zip_from_directory_with_excludes(
@@ -170,14 +203,14 @@ def generate_zip_from_directory_with_excludes(
     zip_path: Path,
     excludes: list[str],
 ) -> Path:
-    """Generate a zip archive while excluding paths by segment name."""
+    """Generate a zip archive while excluding paths by pattern."""
     exclude_names = normalize_excludes(excludes)
     source_dir = source_dir.resolve()
     zip_path = zip_path.resolve()
 
     included_files = 0
     log.info(
-        f"Generating zip from directory {source_dir} -> {zip_path} with excludes: {sorted(exclude_names)}"
+        f"Generating zip from directory {source_dir} -> {zip_path} with excludes: {exclude_names}"
     )
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
@@ -189,23 +222,18 @@ def generate_zip_from_directory_with_excludes(
             dirs[:] = [
                 directory
                 for directory in dirs
-                if directory not in exclude_names
+                if not should_exclude(PurePosixPath((rel_dir / directory).as_posix()), exclude_names)
                 and (root_path / directory).resolve() != zip_path.parent
             ]
-
-            if any(part in exclude_names for part in rel_dir.parts):
-                continue
 
             for filename in files:
                 file_path = root_path / filename
 
-                if filename in exclude_names:
-                    continue
                 if zip_path == file_path.resolve():
                     continue
 
                 relative_path = file_path.relative_to(source_dir)
-                if any(part in exclude_names for part in relative_path.parts):
+                if should_exclude(PurePosixPath(relative_path.as_posix()), exclude_names):
                     continue
 
                 zip_file.write(file_path, arcname=relative_path.as_posix())
@@ -228,10 +256,13 @@ def resolve_release_version(artifact_path: Path, explicit_version: str | None) -
 
     Resolution order:
     1. Explicit --version argument
-    2. Version inferred from artifact filename (for stricter release workflow)
-    3. src.__version__ fallback
+    2. Version inferred from artifact filename (file inputs only)
+    3. src.__version__ fallback (always used for directory inputs)
     """
-    inferred_version = infer_version_from_filename(artifact_path.name)
+    if artifact_path.is_dir():
+        inferred_version = None
+    else:
+        inferred_version = infer_version_from_filename(artifact_path.name)
 
     if explicit_version:
         release_version = explicit_version
@@ -291,7 +322,7 @@ def resolve_r2_settings(config: Config, args: argparse.Namespace) -> dict:
     return settings
 
 
-def build_manifest(public_base_url: str, prefix: str, artifact_name: str, release_version: str, notes: str | None) -> dict:
+def build_manifest(public_base_url: str, prefix: str, artifact_name: str, release_version: str, notes: str | None, sha256: str) -> dict:
     """Build manifest payload consumed by the updater."""
     cleaned_base_url = public_base_url.rstrip("/")
     cleaned_prefix = prefix.strip("/")
@@ -302,7 +333,17 @@ def build_manifest(public_base_url: str, prefix: str, artifact_name: str, releas
         "url": artifact_url,
         "release_date": datetime.now(timezone.utc).isoformat(),
         "notes": notes or f"Automated upload of v{release_version}",
+        "sha256": sha256,
     }
+
+
+def compute_sha256(file_path: Path) -> str:
+    """Compute the SHA-256 hex digest of a file."""
+    digest = hashlib.sha256()
+    with open(file_path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def create_s3_client(settings: dict):
@@ -399,12 +440,18 @@ def main() -> int:
         if artifact_path.name == "latest.json":
             raise ValueError("Artifact filename cannot be latest.json because it would overwrite the update manifest")
 
+        if args.dry_run and generated_zip and not artifact_path.exists():
+            artifact_sha256 = "0" * 64  # dry-run: zip not generated
+        else:
+            artifact_sha256 = compute_sha256(artifact_path)
+
         manifest = build_manifest(
             public_base_url=settings["public_base_url"],
             prefix=prefix,
             artifact_name=artifact_path.name,
             release_version=release_version,
             notes=args.notes,
+            sha256=artifact_sha256,
         )
 
         root_manifest_key = "latest.json"
