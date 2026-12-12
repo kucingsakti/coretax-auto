@@ -25,7 +25,14 @@ from src.actions.offline_bulk_rename_pdf import OfflineBulkRenamePDFAction
 from src.core.browser_controller import BrowserController
 from src.core.config import config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
-from src.gui.widgets import BrowserStatus, CollapsibleLog
+from src.gui.widgets import (
+    COLOR_GREEN,
+    COLOR_GREEN_HOVER,
+    COLOR_RED,
+    COLOR_RED_HOVER,
+    BrowserStatus,
+    CollapsibleLog,
+)
 from src.models.enums import ActionType, AppState, TaxType
 from src.utils.excel_io import cell_to_text, read_excel_text
 from src.utils.logger import log
@@ -1191,22 +1198,9 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def _update_ui_after_mode_change(self):
         """Update UI elements based on selected mode (online vs offline)"""
-        mode = self.import_mode_var.get()
-
-        # Disable browser controls for offline mode
-        if mode == "offline":
-            self.launch_import_btn.configure(state="disabled")
+        if self.import_mode_var.get() == "offline":
             self.use_proxy_import_var.set(False)
-            # Enable start button for offline mode (no browser needed)
-            self.start_import_btn.configure(state="normal")
-        else:
-            # Enable browser controls for online modes
-            if self.browser_running:
-                self.launch_import_btn.configure(state="normal")
-                self.start_import_btn.configure(state="normal")
-            else:
-                self.launch_import_btn.configure(state="normal")
-                self.start_import_btn.configure(state="disabled")
+        self._set_browser_state(self.browser_status.state)
 
         # Reload preview because parsing logic depends on mode
         self.load_import_file_preview()
@@ -1298,27 +1292,6 @@ class CoreTaxAutoGUI(ctk.CTk):
             self._stop_browser_generic(
                 status_callback=lambda msg, type: self.add_log(msg)
             )
-
-    def _update_ui_after_browser_change(self, running: bool):
-        # Override Base method to include our buttons
-        super()._update_ui_after_browser_change(running)
-
-        text = "Stop Browser" if running else "Launch Browser"
-        fg_color = "#B71C1C" if running else "#2B7A0B"
-        hover_color = "#8B0000" if running else "#1F5A08"
-
-        self.launch_import_btn.configure(
-            text=text, state="normal", fg_color=fg_color, hover_color=hover_color
-        )
-        self.start_import_btn.configure(state="normal" if running else "disabled")
-
-    """ # Override _update_ui_after_browser_change is tricky because it's already defined.
-    # I should instead update the existing method to handle new buttons.
-    # But for now, I'll update them manually in toggle_browser_import or hook into the generic update.
-    # The existing _update_ui_after_browser_change calls specific buttons.
-    # I will MODIFY the existing _update_ui_after_browser_change later.
-    # For now, let's keep the helper methods here.
-    """
 
     def start_import_process(self):
         file_path = self.import_file_path.get()
@@ -2354,10 +2327,13 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         Args:
             use_proxy: Whether to use proxy
-            status_callback: Callback for status updates (msg, type)
+            status_callback: Callback for status updates (msg, type); always run on the UI thread
         """
         status_callback("Meluncurkan browser...", "info")
-        self._set_browser_buttons_state("disabled")
+        self._set_browser_state("launching")
+
+        def report(msg, kind):
+            self.run_on_ui(lambda: status_callback(msg, kind))
 
         def launch_thread():
             try:
@@ -2371,26 +2347,24 @@ class CoreTaxAutoGUI(ctk.CTk):
                 if success:
                     self.browser_running = True
                     self.app_state = AppState.BROWSER_READY
-
-                    status_callback(
-                        "Browser siap! Silakan login ke CoreTax.", "success"
-                    )
-                    if (
-                        status_callback != self.add_log
-                    ):  # Don't duplicate if callback is add_log
+                    report("Browser siap! Silakan login ke CoreTax.", "success")
+                    if status_callback != self.add_log:
                         self.add_log("Browser siap! Silakan login ke CoreTax.")
-
-                    self._update_ui_after_browser_change(running=True)
+                    self.run_on_ui(lambda: self._set_browser_state("ready"))
                 else:
-                    status_callback("ERROR: Gagal meluncurkan browser", "error")
+                    self.browser_controller = None
+                    self.app_state = AppState.IDLE
+                    report("ERROR: Gagal meluncurkan browser", "error")
                     self.add_log("ERROR: Gagal meluncurkan browser")
-                    self._set_browser_buttons_state("normal")
+                    self.run_on_ui(lambda: self._set_browser_state("idle"))
 
             except Exception as e:
                 log.error(f"Error launching browser: {e}")
-                status_callback(f"ERROR: {str(e)}", "error")
+                self.browser_controller = None
+                self.app_state = AppState.IDLE
+                report(f"ERROR: {str(e)}", "error")
                 self.add_log(f"ERROR: {str(e)}")
-                self._set_browser_buttons_state("normal")
+                self.run_on_ui(lambda: self._set_browser_state("idle"))
 
         thread = threading.Thread(target=launch_thread, daemon=True)
         thread.start()
@@ -2403,7 +2377,6 @@ class CoreTaxAutoGUI(ctk.CTk):
             status_callback: Callback for status updates (msg, type)
         """
         status_callback("Menutup browser...", "info")
-        self._set_browser_buttons_state("disabled")
 
         try:
             if self.browser_controller:
@@ -2413,51 +2386,52 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.browser_running = False
             self.app_state = AppState.IDLE
 
-            self._update_ui_after_browser_change(running=False)
+            self._set_browser_state("idle")
             status_callback("Browser ditutup", "info")
 
         except Exception as e:
             log.error(f"Error stopping browser: {e}")
             status_callback(f"ERROR: {str(e)}", "error")
-            self._set_browser_buttons_state("normal")
-
-    def _set_browser_buttons_state(self, state: str):
-        """Set state of all browser launch buttons"""
-        self.launch_button.configure(state=state)
-        self.launch_button_nik.configure(state=state)
+            self._set_browser_state("ready" if self.browser_running else "idle")
 
     def _update_ui_after_browser_change(self, running: bool):
+        """Update all UI elements after browser state change"""
+        self._set_browser_state("ready" if running else "idle")
+
+    def _set_browser_state(self, state: str) -> None:
+        """Apply browser state ("idle", "launching", "ready") to the header and all tabs.
+
+        The only place that changes browser buttons. Call on the UI thread.
         """
-        Update all UI elements after browser state change
+        account = config.get("coretax.selected_account") if state == "ready" else None
+        self.browser_status.set_state(state, account)
 
-        Args:
-            running: Whether browser is running
-        """
-        # Button text and color
-        text = "Stop Browser" if running else "Launch Browser"
-        fg_color = "#B71C1C" if running else "#2B7A0B"
-        hover_color = "#8B0000" if running else "#1F5A08"
-
-        # Update CoreTax tab button
-        self.launch_button.configure(
-            text=text, state="normal", fg_color=fg_color, hover_color=hover_color
-        )
-        self.start_button.configure(state="normal" if running else "disabled")
-
-        # Update NIK NPWP tab button
-        self.launch_button_nik.configure(
-            text=text, state="normal", fg_color=fg_color, hover_color=hover_color
-        )
-        self.start_validation_button.configure(
-            state="normal" if running else "disabled"
-        )
-
-        # Update Import tab button
-        if hasattr(self, "launch_import_btn"):
-            self.launch_import_btn.configure(
-                text=text, state="normal", fg_color=fg_color, hover_color=hover_color
+        if state == "ready":
+            launch = dict(
+                text="Tutup Browser", state="normal",
+                fg_color=COLOR_RED, hover_color=COLOR_RED_HOVER,
             )
-            self.start_import_btn.configure(state="normal" if running else "disabled")
+        else:
+            launch = dict(
+                text="Buka Browser",
+                state="disabled" if state == "launching" else "normal",
+                fg_color=COLOR_GREEN, hover_color=COLOR_GREEN_HOVER,
+            )
+        start_state = "normal" if state == "ready" else "disabled"
+
+        self.launch_button.configure(**launch)
+        self.launch_button_nik.configure(**launch)
+        self.start_validation_button.configure(state=start_state)
+        if not self.process_running:
+            self.start_button.configure(state=start_state)
+
+        if hasattr(self, "launch_import_btn"):
+            offline = self.import_mode_var.get() == "offline"
+            self.launch_import_btn.configure(**launch)
+            if offline:
+                # Offline rename needs no browser
+                self.launch_import_btn.configure(state="disabled")
+            self.start_import_btn.configure(state="normal" if offline else start_state)
 
     def toggle_process(self):
         """Toggle process start/stop"""

@@ -38,3 +38,73 @@ def test_add_log_from_worker_thread(gui_app):
     worker.start()
     worker.join()
     assert pump(gui_app, lambda: "dari thread" in gui_app.log_panel.preview_label.cget("text"))
+
+
+def launch_buttons(app):
+    return [app.launch_button, app.launch_button_nik, app.launch_import_btn]
+
+
+def start_buttons(app):
+    return [app.start_button, app.start_validation_button, app.start_import_btn]
+
+
+def test_browser_state_launching_disables_all_launch_buttons(gui_app):
+    try:
+        gui_app._set_browser_state("launching")
+        assert [b.cget("state") for b in launch_buttons(gui_app)] == ["disabled"] * 3
+        assert gui_app.browser_status.cget("text") == "● Meluncurkan browser…"
+    finally:
+        gui_app._set_browser_state("idle")
+
+
+def test_browser_state_ready(gui_app):
+    try:
+        gui_app._set_browser_state("ready")
+        assert [b.cget("text") for b in launch_buttons(gui_app)] == ["Tutup Browser"] * 3
+        assert [b.cget("state") for b in launch_buttons(gui_app)] == ["normal"] * 3
+        assert [b.cget("state") for b in start_buttons(gui_app)] == ["normal"] * 3
+        assert "· akun" in gui_app.browser_status.cget("text")
+    finally:
+        gui_app._set_browser_state("idle")
+    assert [b.cget("text") for b in launch_buttons(gui_app)] == ["Buka Browser"] * 3
+    assert [b.cget("state") for b in start_buttons(gui_app)] == ["disabled"] * 3
+
+
+def test_failed_launch_returns_to_idle(gui_app, monkeypatch):
+    import src.gui.app as app_module
+
+    release = threading.Event()
+
+    class FailingBrowser:
+        is_running = False
+
+        def launch(self, **kwargs):
+            release.wait(5)
+            return False
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(app_module, "BrowserController", FailingBrowser)
+    gui_app.toggle_browser()
+    assert gui_app.browser_status.state == "launching"
+    assert [b.cget("state") for b in launch_buttons(gui_app)] == ["disabled"] * 3
+    release.set()
+    assert pump(gui_app, lambda: gui_app.browser_status.state == "idle")
+    # let any queued updates land
+    pump(gui_app, lambda: False, timeout=0.2)
+    assert gui_app.browser_status.state == "idle"
+    assert [b.cget("text") for b in launch_buttons(gui_app)] == ["Buka Browser"] * 3
+    assert [b.cget("state") for b in launch_buttons(gui_app)] == ["normal"] * 3
+    assert gui_app.browser_running is False
+
+
+def test_offline_import_start_stays_enabled_when_browser_idle(gui_app):
+    try:
+        gui_app.import_mode_var.set("offline")
+        gui_app._set_browser_state("idle")
+        assert gui_app.start_import_btn.cget("state") == "normal"
+    finally:
+        gui_app.import_mode_var.set("auto")
+        gui_app._set_browser_state("idle")
+    assert gui_app.start_import_btn.cget("state") == "disabled"
