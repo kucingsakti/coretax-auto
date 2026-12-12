@@ -51,6 +51,28 @@ class CoreTaxAutoGUI(ctk.CTk):
     """Main GUI Application"""
 
     UI_POLL_MS = 50
+    STATUS_MAX = 110
+
+    @property
+    def process_running(self) -> bool:
+        return self.running_process is not None
+
+    def _refuse_if_busy(self) -> bool:
+        """True (and tell the user) when another process is already running."""
+        if self.running_process is None:
+            return False
+        message = "Proses lain masih berjalan. Hentikan atau tunggu sampai selesai."
+        self.add_log(message)
+        self.notifications.warning(message)
+        return True
+
+    @classmethod
+    def _one_line(cls, message: str) -> str:
+        """First line of `message`, shortened for a one-line status label."""
+        line = (message or "").strip().splitlines()[0] if (message or "").strip() else ""
+        if len(line) > cls.STATUS_MAX:
+            line = line[: cls.STATUS_MAX - 1] + "…"
+        return line
 
     def __init__(self):
         """Initialize GUI"""
@@ -73,9 +95,12 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         # Control flags
         self.browser_running = False
-        self.process_running = False
+        # Which process is running: None, "extract", "nik" or "import"
+        self.running_process: Optional[str] = None
         self.stop_process_requested = False
         self.current_action = None
+        # Account the open browser was launched with (shown in the header)
+        self.browser_account: Optional[str] = None
 
         # NIK NPWP data storage
         self.nik_npwp_data = []
@@ -1077,6 +1102,8 @@ class CoreTaxAutoGUI(ctk.CTk):
             )
 
     def start_import_process(self):
+        if self._refuse_if_busy():
+            return
         file_path = self.import_file_path.get()
         if not file_path:
             self.notifications.error("Pilih file terlebih dahulu!")
@@ -1097,7 +1124,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.notifications.error("Browser belum running!")
             return
 
-        self.process_running = True
+        self.running_process = "import"
         self.stop_process_requested = False
 
         self._set_start_enabled(self.start_import_btn, False)
@@ -1168,7 +1195,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def _start_offline_rename_process(self, file_path: str, pdf_dir: str):
         """Start offline bulk rename PDF process"""
-        self.process_running = True
+        self.running_process = "import"
         self.stop_process_requested = False
 
         self._set_start_enabled(self.start_import_btn, False)
@@ -1227,8 +1254,9 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def _finish_import_process(self) -> None:
         """Reset the Cek Import tab after a run ends. UI thread only."""
-        self.process_running = False
-        self.current_action = None
+        if self.running_process == "import":
+            self.running_process = None
+            self.current_action = None
         self.stop_import_btn.configure(state="disabled")
         self._set_browser_state(self.browser_status.state)
 
@@ -1934,7 +1962,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         }
 
         self.nik_npwp_status.configure(
-            text=message, text_color=colors.get(status_type, "gray")
+            text=self._one_line(message), text_color=colors.get(status_type, "gray")
         )
 
         # Also show toast notification for important status updates (Requirements: 1.1)
@@ -1973,6 +2001,8 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def start_nik_npwp_validation(self):
         """Start NIK NPWP validation process"""
+        if self._refuse_if_busy():
+            return
         if not self.browser_controller or not self.browser_controller.is_running:
             self.update_nik_npwp_status("ERROR: Browser belum diluncurkan!", "error")
             self.add_log("ERROR: Browser belum diluncurkan!")
@@ -1989,7 +2019,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             f"Memulai validasi {len(self.nik_npwp_data)} data...", "info"
         )
         self.add_log(f"Memulai validasi {len(self.nik_npwp_data)} data...")
-        self.process_running = True
+        self.running_process = "nik"
         self.stop_process_requested = False
 
         # Disable buttons during validation, enable stop button
@@ -2044,8 +2074,9 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def _finish_validation(self, message: str, kind: str) -> None:
         """Reset the NIK tab after validation ends. UI thread only."""
-        self.process_running = False
-        self.current_action = None
+        if self.running_process == "nik":
+            self.running_process = None
+            self.current_action = None
         self.update_nik_npwp_status(message, kind)
         self.add_log(message)
         self.stop_validation_button.configure(state="disabled")
@@ -2053,7 +2084,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def stop_nik_npwp_validation(self):
         """Stop the NIK NPWP validation process"""
-        if not self.process_running or not self.current_action:
+        if self.running_process != "nik" or not self.current_action:
             return
 
         self.update_nik_npwp_status("Menghentikan proses...", "warning")
@@ -2075,6 +2106,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             status_callback: Callback for status updates (msg, type); always run on the UI thread
         """
         status_callback("Meluncurkan browser...", "info")
+        launch_account = config.get("coretax.selected_account")
         self._set_browser_state("launching")
 
         def report(msg, kind):
@@ -2092,6 +2124,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 if success:
                     self.browser_running = True
                     self.app_state = AppState.BROWSER_READY
+                    self.browser_account = launch_account
                     report("Browser siap! Silakan login ke CoreTax.", "success")
                     if status_callback != self.add_log:
                         self.add_log("Browser siap! Silakan login ke CoreTax.")
@@ -2148,8 +2181,10 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         The only place that changes browser buttons. Call on the UI thread.
         """
-        account = config.get("coretax.selected_account") if state == "ready" else None
-        self.browser_status.set_state(state, account)
+        self.browser_status.set_state(state, self.browser_account if state == "ready" else None)
+        if self.running_process is not None:
+            # The running tab owns its buttons; its finish handler re-applies this state
+            return
 
         if state == "ready":
             launch = dict(
@@ -2167,8 +2202,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.launch_button.configure(**launch)
         self.launch_button_nik.configure(**launch)
         self._set_start_enabled(self.start_validation_button, ready)
-        if not self.process_running:
-            self._set_start_enabled(self.start_button, ready)
+        self._set_start_enabled(self.start_button, ready)
 
         if hasattr(self, "launch_import_btn"):
             offline = self.import_mode_var.get() == "offline"
@@ -2189,10 +2223,10 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def toggle_process(self):
         """Toggle process start/stop"""
-        if not self.process_running:
-            self.start_process()
-        else:
+        if self.running_process == "extract":
             self.stop_process()
+        elif not self._refuse_if_busy():
+            self.start_process()
 
     def start_process(self):
         """Start automation process"""
@@ -2215,7 +2249,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.add_log(f"Tipe Pajak: {self.selected_tax_type.value}")
         self.add_log(f"Masa Pajak: {self.bulan_var.get()} {self.tahun_var.get()}")
 
-        self.process_running = True
+        self.running_process = "extract"
         self.stop_process_requested = False
 
         self.start_button.configure(
@@ -2259,8 +2293,9 @@ class CoreTaxAutoGUI(ctk.CTk):
 
     def _finish_process(self, message: str) -> None:
         """Reset the extract tab after a process ends. UI thread only."""
-        self.process_running = False
-        self.current_action = None
+        if self.running_process == "extract":
+            self.running_process = None
+            self.current_action = None
         if message:
             self.add_log(message)
         self.start_button.configure(text="Mulai Proses")
@@ -2362,7 +2397,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         """
         def apply():
             self.progress_bar.set(percentage / 100)
-            self.progress_label.configure(text=message)
+            self.progress_label.configure(text=self._one_line(message))
             if add_to_log:
                 self.add_log(message)
 

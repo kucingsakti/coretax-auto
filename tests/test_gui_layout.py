@@ -69,12 +69,14 @@ def test_browser_state_launching_disables_all_launch_buttons(gui_app):
 
 def test_browser_state_ready(gui_app):
     try:
+        gui_app.browser_account = "Default"
         gui_app._set_browser_state("ready")
         assert [b.cget("text") for b in launch_buttons(gui_app)] == ["Tutup Browser"] * 3
         assert [b.cget("state") for b in launch_buttons(gui_app)] == ["normal"] * 3
         assert [b.cget("state") for b in start_buttons(gui_app)] == ["normal"] * 3
-        assert "· akun" in gui_app.browser_status.cget("text")
+        assert "· akun Default" in gui_app.browser_status.cget("text")
     finally:
+        gui_app.browser_account = None
         gui_app._set_browser_state("idle")
     assert [b.cget("text") for b in launch_buttons(gui_app)] == ["Buka Browser"] * 3
     assert [b.cget("state") for b in start_buttons(gui_app)] == ["disabled"] * 3
@@ -162,7 +164,7 @@ def test_mode_only_for_download_actions(gui_app):
 
 def test_process_finish_resets_start_button(gui_app):
     gui_app.start_button.configure(text="Hentikan Proses")
-    gui_app.process_running = True
+    gui_app.running_process = "extract"
     gui_app._finish_process("Proses selesai dengan sukses!")
     gui_app.update()
     assert gui_app.start_button.cget("text") == "Mulai Proses"
@@ -200,13 +202,14 @@ def test_import_finish_restores_buttons_for_mode(gui_app):
     try:
         gui_app._set_browser_state("idle")
         gui_app.stop_import_btn.configure(state="normal")
-        gui_app.process_running = True
+        gui_app.running_process = "import"
         gui_app._finish_import_process()
         assert gui_app.process_running is False
         assert gui_app.stop_import_btn.cget("state") == "disabled"
         assert gui_app.start_import_btn.cget("state") == "disabled"
 
         gui_app.import_mode_var.set("offline")
+        gui_app.running_process = "import"
         gui_app._finish_import_process()
         assert gui_app.start_import_btn.cget("state") == "normal"
     finally:
@@ -219,7 +222,7 @@ def test_nik_finish_restores_buttons(gui_app):
         gui_app._set_browser_state("ready")
         gui_app.stop_validation_button.configure(state="normal")
         gui_app.launch_button_nik.configure(state="disabled")
-        gui_app.process_running = True
+        gui_app.running_process = "nik"
         gui_app._finish_validation("Validasi gagal!", "error")
         assert gui_app.process_running is False
         assert gui_app.stop_validation_button.cget("state") == "disabled"
@@ -273,4 +276,106 @@ def test_disabled_start_buttons_look_disabled(gui_app):
         for button in start_buttons(gui_app):
             assert button.cget("fg_color") != "gray30"
     finally:
+        gui_app._set_browser_state("idle")
+
+
+STACKTRACE = "ERROR: no such window\nStacktrace:\n" + "\n".join(f"  frame {i}" for i in range(26))
+
+
+def test_multiline_progress_keeps_form_visible(gui_app):
+    show_tab(gui_app, "Ekstrak Data CoreTax")
+    try:
+        gui_app.update_progress(STACKTRACE, 0)
+        gui_app.update()
+        assert "\n" not in gui_app.progress_label.cget("text")
+        assert gui_app.progress_label.cget("text").startswith("ERROR: no such window")
+        assert gui_app.bulan_dropdown.winfo_ismapped()
+        assert "frame 25" in gui_app.log_text.get("1.0", "end")  # full text still logged
+    finally:
+        gui_app.update_progress("Siap untuk memulai...", 0, add_to_log=False)
+
+
+def test_multiline_nik_status_keeps_form_visible(gui_app):
+    show_tab(gui_app, "Cek NIK NPWP")
+    try:
+        gui_app.update_nik_npwp_status(STACKTRACE, "info")
+        gui_app.update()
+        assert "\n" not in gui_app.nik_npwp_status.cget("text")
+        assert gui_app.nik_entry.winfo_ismapped()
+    finally:
+        gui_app.update_nik_npwp_status("Belum ada data.", "info")
+
+
+def test_mode_click_during_nik_validation_keeps_nik_buttons_disabled(gui_app):
+    try:
+        gui_app._set_browser_state("ready")
+        gui_app.running_process = "nik"
+        gui_app.start_validation_button.configure(state="disabled")
+        gui_app.launch_button_nik.configure(state="disabled")
+        gui_app._update_ui_after_mode_change()
+        assert gui_app.start_validation_button.cget("state") == "disabled"
+        assert gui_app.launch_button_nik.cget("state") == "disabled"
+    finally:
+        gui_app.running_process = None
+        gui_app._set_browser_state("idle")
+
+
+def test_import_finish_during_extract_keeps_stop_button(gui_app):
+    from src.gui.widgets import COLOR_RED
+
+    try:
+        gui_app._set_browser_state("ready")
+        gui_app.running_process = "extract"
+        gui_app.start_button.configure(text="Hentikan Proses", fg_color=COLOR_RED)
+        gui_app._finish_import_process()
+        assert gui_app.running_process == "extract"
+        assert gui_app.start_button.cget("text") == "Hentikan Proses"
+        assert gui_app.start_button.cget("fg_color") == COLOR_RED
+    finally:
+        gui_app.running_process = None
+        gui_app.start_button.configure(text="Mulai Proses")
+        gui_app._set_browser_state("idle")
+
+
+def test_second_process_refused_while_one_runs(gui_app):
+    try:
+        gui_app.running_process = "extract"
+        gui_app.start_nik_npwp_validation()
+        assert "masih berjalan" in gui_app.log_panel.preview_label.cget("text")
+        gui_app.add_log("-")
+        gui_app.start_import_process()
+        assert "masih berjalan" in gui_app.log_panel.preview_label.cget("text")
+        assert gui_app.running_process == "extract"
+        assert gui_app.stop_validation_button.cget("state") == "disabled"
+        assert gui_app.stop_import_btn.cget("state") == "disabled"
+    finally:
+        gui_app.running_process = None
+
+
+def test_header_shows_account_used_at_launch(gui_app, monkeypatch):
+    import src.gui.app as app_module
+    from src.core.config import config
+
+    class OkBrowser:
+        is_running = True
+
+        def launch(self, **kwargs):
+            return True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(app_module, "BrowserController", OkBrowser)
+    original = config.get("coretax.selected_account")
+    try:
+        config.set("coretax.selected_account", "Akun A")
+        gui_app.toggle_browser()
+        assert pump(gui_app, lambda: gui_app.browser_status.state == "ready")
+        config.set("coretax.selected_account", "Akun B")
+        gui_app._set_browser_state("ready")
+        assert gui_app.browser_status.cget("text") == "● Browser aktif · akun Akun A"
+    finally:
+        config.set("coretax.selected_account", original)
+        gui_app.browser_controller = None
+        gui_app.browser_running = False
         gui_app._set_browser_state("idle")
