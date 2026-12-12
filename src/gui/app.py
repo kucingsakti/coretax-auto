@@ -1597,7 +1597,22 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.password_entry = ctk.CTkEntry(
             form_frame, width=300, placeholder_text="Enter Coretax Password", show="*"
         )
-        self.password_entry.pack(anchor="w", pady=(0, 20))
+        self.password_entry.pack(anchor="w", pady=(0, 15))
+
+        # Auto submit login (global, not per account)
+        self.auto_submit_login_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            form_frame,
+            text="Auto submit login",
+            variable=self.auto_submit_login_var,
+        ).pack(anchor="w", pady=(0, 5))
+
+        ctk.CTkLabel(
+            form_frame,
+            text="Klik 'Masuk' otomatis setelah verifikasi 'Saya bukan robot' selesai",
+            font=ctk.CTkFont(size=10),
+            text_color="gray",
+        ).pack(anchor="w", pady=(0, 20))
 
         # Browser Settings Section
         browser_section_label = ctk.CTkLabel(
@@ -1669,6 +1684,10 @@ class CoreTaxAutoGUI(ctk.CTk):
                 # Fallback to first available
                 self.account_menu.set(account_names[0])
                 self.load_account_details(account_names[0])
+
+            self.auto_submit_login_var.set(
+                bool(config.get("coretax.auto_submit_login", False))
+            )
 
             version_main = normalize_version_main(config.get("browser.version_main"))
 
@@ -1751,6 +1770,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
             # Update memory config
             config.set("coretax.selected_account", current_account_name)
+            config.set("coretax.auto_submit_login", bool(self.auto_submit_login_var.get()))
             config.set("browser.version_main", version_main_value)
 
             accounts = config.get("coretax.accounts", [])
