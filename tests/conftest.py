@@ -26,6 +26,17 @@ def _hard_test_timeout():
     faulthandler.cancel_dump_traceback_later()
 
 
+@pytest.fixture(autouse=True)
+def _no_chromedriver_download(monkeypatch):
+    """Keep launch tests off the network: no ChromeDriver is cached or downloaded.
+
+    Tests of the cache itself call src.core.chromedriver_cache directly.
+    """
+    import src.core.browser_controller as bc_module
+
+    monkeypatch.setattr(bc_module, "ensure_driver", lambda major: None)
+
+
 @pytest.fixture
 def fake_driver():
     """

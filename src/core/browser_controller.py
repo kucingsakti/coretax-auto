@@ -21,6 +21,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from seleniumwire import webdriver
 
 from src.core.chrome_version import detect_chrome_major
+from src.core.chromedriver_cache import ensure_driver
 from src.core.config import config, normalize_version_main
 from src.core.proxy_manager import ProxyManager
 from src.utils.logger import log
@@ -233,6 +234,15 @@ class BrowserController:
             return version_main
         return detect_chrome_major()
 
+    @staticmethod
+    def _cached_driver_path(version_main: Optional[int]) -> Optional[str]:
+        """Reuse a patched ChromeDriver for this Chrome version instead of re-downloading.
+
+        None makes undetected_chromedriver download a driver itself.
+        """
+        path = ensure_driver(version_main)
+        return str(path) if path else None
+
     def _try_launch_undetected(self, options) -> bool:
         """Attempt to launch using undetected-chromedriver"""
         try:
@@ -251,7 +261,7 @@ class BrowserController:
             self.driver = uc.Chrome(
                 options=options,
                 version_main=version_main,
-                driver_executable_path=None,
+                driver_executable_path=self._cached_driver_path(version_main),
                 use_subprocess=False,  # CRITICAL: Prevents new window spawn in PyInstaller
                 suppress_welcome=True,  # Suppress welcome page
             )
@@ -297,8 +307,9 @@ class BrowserController:
             version_main = self._resolve_version_main()
 
             self.driver = uc.Chrome(
-                options=basic_options, 
-                version_main=version_main, 
+                options=basic_options,
+                version_main=version_main,
+                driver_executable_path=self._cached_driver_path(version_main),
                 use_subprocess=False,
                 suppress_welcome=True,
             )
