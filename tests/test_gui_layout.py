@@ -3,6 +3,7 @@ import threading
 import time
 
 from src import __version__
+from src.models.enums import ActionType
 
 
 def pump(app, until, timeout=3.0):
@@ -108,3 +109,53 @@ def test_offline_import_start_stays_enabled_when_browser_idle(gui_app):
         gui_app.import_mode_var.set("auto")
         gui_app._set_browser_state("idle")
     assert gui_app.start_import_btn.cget("state") == "disabled"
+
+
+def test_extract_controls_visible(gui_app, fully_visible):
+    gui_app.tabview.set("Ekstrak Data CoreTax")
+    for widget in (gui_app.launch_button, gui_app.start_button, gui_app.progress_bar, gui_app.progress_label):
+        fully_visible(gui_app, widget)
+    assert gui_app.start_button.cget("text") == "Mulai Proses"
+
+
+def test_action_radios_keep_enum_values(gui_app):
+    from src.gui.widgets import DATA_ACTIONS, DOWNLOAD_ACTIONS
+
+    try:
+        for action in DOWNLOAD_ACTIONS + DATA_ACTIONS:
+            gui_app.action_var.set(action.value)
+            gui_app._refresh_mode_visibility()
+            chosen = next(a for a in ActionType if a.value == gui_app.action_var.get())
+            assert chosen is action
+        # every radio stores an ActionType value, never its display label
+        values = {r.cget("value") for r in gui_app.action_radios}
+        assert values == {a.value for a in DOWNLOAD_ACTIONS + DATA_ACTIONS}
+    finally:
+        gui_app.action_var.set(ActionType.DOWNLOAD_PDF.value)
+        gui_app._refresh_mode_visibility()
+
+
+def test_mode_only_for_download_actions(gui_app):
+    gui_app.tabview.set("Ekstrak Data CoreTax")
+    try:
+        gui_app.action_var.set(ActionType.DOWNLOAD_PDF.value)
+        gui_app._refresh_mode_visibility()
+        gui_app.update()
+        assert gui_app.mode_frame.winfo_ismapped()
+        gui_app.action_var.set(ActionType.GET_DATA_XLSX.value)
+        gui_app._refresh_mode_visibility()
+        gui_app.update()
+        assert not gui_app.mode_frame.winfo_ismapped()
+    finally:
+        gui_app.action_var.set(ActionType.DOWNLOAD_PDF.value)
+        gui_app._refresh_mode_visibility()
+
+
+def test_process_finish_resets_start_button(gui_app):
+    gui_app.start_button.configure(text="Hentikan Proses")
+    gui_app.process_running = True
+    gui_app._finish_process("Proses selesai dengan sukses!")
+    gui_app.update()
+    assert gui_app.start_button.cget("text") == "Mulai Proses"
+    assert gui_app.process_running is False
+    assert "Proses selesai" in gui_app.log_panel.preview_label.cget("text")

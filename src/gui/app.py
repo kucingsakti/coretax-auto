@@ -26,12 +26,19 @@ from src.core.browser_controller import BrowserController
 from src.core.config import config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
 from src.gui.widgets import (
+    ACTION_LABELS,
+    COLOR_BLUE,
+    COLOR_BLUE_HOVER,
     COLOR_GREEN,
     COLOR_GREEN_HOVER,
     COLOR_RED,
+    COLOR_MUTED,
     COLOR_RED_HOVER,
+    DATA_ACTIONS,
+    DOWNLOAD_ACTIONS,
     BrowserStatus,
     CollapsibleLog,
+    make_action_bar,
 )
 from src.models.enums import ActionType, AppState, TaxType
 from src.utils.excel_io import cell_to_text, read_excel_text
@@ -151,80 +158,101 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.create_xml_parser_tab()
         self.create_settings_tab()
 
+    def _section_label(self, parent, text: str) -> ctk.CTkLabel:
+        label = ctk.CTkLabel(parent, text=text, font=ctk.CTkFont(size=14, weight="bold"))
+        label.pack(anchor="w", padx=20, pady=(14, 6))
+        return label
+
     def create_coretax_tab(self):
         """Create CoreTax data extraction tab"""
         tab = self.tabview.tab("Ekstrak Data CoreTax")
 
-        # Create scrollable container for entire tab content
-        scrollable_container = ctk.CTkScrollableFrame(tab)
-        scrollable_container.pack(fill="both", expand=True, padx=5, pady=5)
+        # Action bar first, pinned to the bottom so it never scrolls away
+        bar = make_action_bar(tab)
+        bar_buttons = ctk.CTkFrame(bar, fg_color="transparent")
+        bar_buttons.pack(fill="x", padx=15, pady=(12, 6))
 
-        # Settings Frame
+        self.use_proxy_var = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(
+            bar_buttons,
+            text="Gunakan proxy",
+            variable=self.use_proxy_var,
+            font=ctk.CTkFont(size=12),
+        ).pack(side="left", padx=(0, 15))
+
+        self.launch_button = ctk.CTkButton(
+            bar_buttons,
+            text="Buka Browser",
+            command=self.toggle_browser,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
+        )
+        self.launch_button.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.start_button = ctk.CTkButton(
+            bar_buttons,
+            text="Mulai Proses",
+            command=self.toggle_process,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            fg_color=COLOR_BLUE,
+            hover_color=COLOR_BLUE_HOVER,
+            state="disabled",
+        )
+        self.start_button.pack(side="left", fill="x", expand=True)
+
+        self.progress_bar = ctk.CTkProgressBar(bar)
+        self.progress_bar.pack(fill="x", padx=15, pady=(4, 2))
+        self.progress_bar.set(0)
+
+        self.progress_label = ctk.CTkLabel(
+            bar, text="Siap untuk memulai...", font=ctk.CTkFont(size=12), anchor="w"
+        )
+        self.progress_label.pack(fill="x", padx=15, pady=(0, 8))
+
+        # Scrollable form above the bar
+        scrollable_container = ctk.CTkScrollableFrame(tab)
+        scrollable_container.pack(fill="both", expand=True, padx=5, pady=(5, 0))
+
         settings_frame = ctk.CTkFrame(scrollable_container)
         settings_frame.pack(fill="x", pady=(0, 10))
 
-        # Tax Type Selection
-        tax_type_label = ctk.CTkLabel(
-            settings_frame,
-            text="Pilih Tipe Pajak:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        )
-        tax_type_label.pack(anchor="w", padx=20, pady=(20, 5))
-
+        # Tax type
+        self._section_label(settings_frame, "Tipe Pajak")
         self.tax_type_var = ctk.StringVar(value=TaxType.PAJAK_KELUARAN.value)
         tax_type_radio_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
-        tax_type_radio_frame.pack(fill="x", padx=20, pady=(0, 15))
-
+        tax_type_radio_frame.pack(fill="x", padx=20)
         for tax_type in TaxType:
-            radio = ctk.CTkRadioButton(
+            ctk.CTkRadioButton(
                 tax_type_radio_frame,
                 text=tax_type.value,
                 variable=self.tax_type_var,
                 value=tax_type.value,
                 font=ctk.CTkFont(size=12),
-            )
-            radio.pack(side="left", padx=(0, 20))
+            ).pack(side="left", padx=(0, 20))
 
-        # Masa Pajak (Tax Period) Selection
+        # Tax period
+        self._section_label(settings_frame, "Masa Pajak")
         masa_pajak_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
-        masa_pajak_frame.pack(fill="x", padx=20, pady=(0, 15))
+        masa_pajak_frame.pack(fill="x", padx=20)
 
-        masa_pajak_label = ctk.CTkLabel(
-            masa_pajak_frame,
-            text="Masa Pajak:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        )
-        masa_pajak_label.pack(side="left", padx=(0, 10))
-
-        # Month dropdown
         self.bulan_options = [
-            "Januari",
-            "Februari",
-            "Maret",
-            "April",
-            "Mei",
-            "Juni",
-            "Juli",
-            "Agustus",
-            "September",
-            "Oktober",
-            "November",
-            "Desember",
+            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember",
         ]
         self.bulan_var = ctk.StringVar(value=self.bulan_options[0])
         self.bulan_dropdown = ctk.CTkComboBox(
             masa_pajak_frame,
             values=self.bulan_options,
             variable=self.bulan_var,
-            width=120,
+            width=130,
             font=ctk.CTkFont(size=12),
         )
         self.bulan_dropdown.pack(side="left", padx=(0, 10))
 
-        # Year dropdown
-        import datetime
-
-        current_year = datetime.datetime.now().year
+        current_year = datetime.now().year
         self.tahun_options = [
             str(year) for year in range(current_year, current_year - 5, -1)
         ]
@@ -233,147 +261,71 @@ class CoreTaxAutoGUI(ctk.CTk):
             masa_pajak_frame,
             values=self.tahun_options,
             variable=self.tahun_var,
-            width=80,
+            width=90,
             font=ctk.CTkFont(size=12),
         )
         self.tahun_dropdown.pack(side="left")
 
-        # Action Type Selection
-        action_label = ctk.CTkLabel(
-            settings_frame,
-            text="Pilih Action:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        )
-        action_label.pack(anchor="w", padx=20, pady=(0, 5))
-
+        # Action, grouped. Radios store ActionType.value; only the text is translated.
+        self._section_label(settings_frame, "Aksi")
         self.action_var = ctk.StringVar(value=ActionType.DOWNLOAD_PDF.value)
+        self.action_radios = []
+        action_columns = ctk.CTkFrame(settings_frame, fg_color="transparent")
+        action_columns.pack(fill="x", padx=20)
+        for title, actions in (
+            ("Download dokumen", DOWNLOAD_ACTIONS),
+            ("Ambil data faktur", DATA_ACTIONS),
+        ):
+            column = ctk.CTkFrame(action_columns, fg_color="transparent")
+            column.pack(side="left", fill="both", expand=True, anchor="n")
+            ctk.CTkLabel(
+                column, text=title, font=ctk.CTkFont(size=12), text_color=COLOR_MUTED
+            ).pack(anchor="w", pady=(0, 4))
+            for action in actions:
+                radio = ctk.CTkRadioButton(
+                    column,
+                    text=ACTION_LABELS[action],
+                    variable=self.action_var,
+                    value=action.value,
+                    font=ctk.CTkFont(size=12),
+                    command=self._refresh_mode_visibility,
+                )
+                radio.pack(anchor="w", pady=3)
+                self.action_radios.append(radio)
 
-        # Download Mode Selection (Auto/Manual)
-        mode_label = ctk.CTkLabel(
-            settings_frame,
-            text="Mode Download:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        )
-        mode_label.pack(anchor="w", padx=20, pady=(0, 5))
-
+        # Download mode: only used by the download actions
         self.mode_var = ctk.StringVar(value="auto")
-        mode_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
-        mode_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        mode_auto = ctk.CTkRadioButton(
-            mode_frame,
-            text="Auto (Full Automation)",
+        self.mode_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
+        ctk.CTkLabel(
+            self.mode_frame, text="Mode Download", font=ctk.CTkFont(size=14, weight="bold")
+        ).pack(anchor="w", pady=(14, 6))
+        mode_radios = ctk.CTkFrame(self.mode_frame, fg_color="transparent")
+        mode_radios.pack(fill="x")
+        ctk.CTkRadioButton(
+            mode_radios,
+            text="Otomatis penuh",
             variable=self.mode_var,
             value="auto",
             font=ctk.CTkFont(size=12),
-        )
-        mode_auto.pack(side="left", padx=(0, 20))
-
-        mode_manual = ctk.CTkRadioButton(
-            mode_frame,
-            text="Manual (Click Tracking)",
+        ).pack(side="left", padx=(0, 20))
+        ctk.CTkRadioButton(
+            mode_radios,
+            text="Manual (pantau klik)",
             variable=self.mode_var,
             value="manual",
             font=ctk.CTkFont(size=12),
+        ).pack(side="left")
+        self._refresh_mode_visibility()
+
+    def _refresh_mode_visibility(self) -> None:
+        """Show 'Mode Download' only for actions that take a download mode."""
+        selected = next(
+            (a for a in ActionType if a.value == self.action_var.get()), None
         )
-        mode_manual.pack(side="left")
-
-        action_radio_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
-        action_radio_frame.pack(fill="x", padx=20, pady=(0, 20))
-
-        # First column of actions
-        col1 = ctk.CTkFrame(action_radio_frame, fg_color="transparent")
-        col1.pack(side="left", fill="both", expand=True)
-
-        for action in [
-            ActionType.DOWNLOAD_PDF,
-            ActionType.DOWNLOAD_XLSX,
-            ActionType.DOWNLOAD_XML_MONITORING,
-        ]:
-            radio = ctk.CTkRadioButton(
-                col1,
-                text=action.value,
-                variable=self.action_var,
-                value=action.value,
-                font=ctk.CTkFont(size=12),
-            )
-            radio.pack(anchor="w", pady=2)
-
-        # Second column of actions
-        col2 = ctk.CTkFrame(action_radio_frame, fg_color="transparent")
-        col2.pack(side="left", fill="both", expand=True)
-
-        for action in [
-            ActionType.GET_DATA_XLSX,
-            ActionType.GET_DETAIL_DATA_XLSX,
-            ActionType.GET_DATA_JSON,
-            ActionType.GET_DETAIL_DATA_JSON,
-        ]:
-            radio = ctk.CTkRadioButton(
-                col2,
-                text=action.value,
-                variable=self.action_var,
-                value=action.value,
-                font=ctk.CTkFont(size=12),
-            )
-            radio.pack(anchor="w", pady=2)
-
-        # Control Buttons Frame
-        control_frame = ctk.CTkFrame(scrollable_container)
-        control_frame.pack(fill="x", pady=(0, 10))
-
-        # Proxy checkbox
-        self.use_proxy_var = ctk.BooleanVar(value=True)
-        proxy_checkbox = ctk.CTkCheckBox(
-            control_frame,
-            text="Gunakan Proxy (dengan validasi otomatis)",
-            variable=self.use_proxy_var,
-            font=ctk.CTkFont(size=12),
-        )
-        proxy_checkbox.pack(anchor="w", padx=20, pady=(20, 10))
-
-        # Buttons
-        button_frame = ctk.CTkFrame(control_frame, fg_color="transparent")
-        button_frame.pack(fill="x", padx=20, pady=(0, 20))
-
-        self.launch_button = ctk.CTkButton(
-            button_frame,
-            text="Launch Browser",
-            command=self.toggle_browser,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            height=40,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
-        )
-        self.launch_button.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
-        self.start_button = ctk.CTkButton(
-            button_frame,
-            text="Start Process",
-            command=self.toggle_process,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            height=40,
-            state="disabled",
-        )
-        self.start_button.pack(side="left", fill="x", expand=True, padx=(10, 0))
-
-        # Progress Frame
-        progress_frame = ctk.CTkFrame(scrollable_container)
-        progress_frame.pack(fill="x", pady=(0, 10))
-
-        progress_title = ctk.CTkLabel(
-            progress_frame, text="Progress:", font=ctk.CTkFont(size=14, weight="bold")
-        )
-        progress_title.pack(anchor="w", padx=20, pady=(20, 5))
-
-        self.progress_bar = ctk.CTkProgressBar(progress_frame)
-        self.progress_bar.pack(fill="x", padx=20, pady=(0, 10))
-        self.progress_bar.set(0)
-
-        self.progress_label = ctk.CTkLabel(
-            progress_frame, text="Siap untuk memulai...", font=ctk.CTkFont(size=12)
-        )
-        self.progress_label.pack(anchor="w", padx=20, pady=(0, 20))
+        if selected in DOWNLOAD_ACTIONS:
+            self.mode_frame.pack(fill="x", padx=20, pady=(0, 16))
+        else:
+            self.mode_frame.pack_forget()
 
     def create_nik_npwp_tab(self):
         """Create NIK NPWP management tab"""
@@ -2464,54 +2416,57 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.process_running = True
         self.stop_process_requested = False
 
-        # Update button to Stop Process
         self.start_button.configure(
-            text="Stop Process", fg_color="#B71C1C", hover_color="#8B0000"
+            text="Hentikan Proses", fg_color=COLOR_RED, hover_color=COLOR_RED_HOVER
         )
 
         def process_thread():
+            final_message = ""
             try:
                 self.app_state = AppState.PROCESSING
 
-                # Create appropriate action
                 action = self.create_action()
                 self.current_action = action
 
                 if action:
-                    # Set progress callback
                     action.set_progress_callback(self.update_progress)
-
-                    # Execute action
                     success = action.execute()
 
                     if self.stop_process_requested:
                         self.app_state = AppState.IDLE
-                        self.add_log("Proses dihentikan oleh user")
+                        final_message = "Proses dihentikan oleh user"
                     elif success:
                         self.app_state = AppState.COMPLETED
-                        self.add_log("Proses selesai dengan sukses!")
+                        final_message = "Proses selesai dengan sukses!"
                     else:
                         self.app_state = AppState.ERROR
-                        self.add_log("Proses gagal!")
+                        final_message = "Proses gagal!"
                 else:
-                    self.add_log("ERROR: Action tidak valid")
+                    final_message = "ERROR: Action tidak valid"
 
             except Exception as e:
                 log.error(f"Error in process: {e}")
-                self.add_log(f"ERROR: {str(e)}")
+                final_message = f"ERROR: {str(e)}"
                 self.app_state = AppState.ERROR
 
             finally:
-                self.process_running = False
-                self.current_action = None
-
-                # Reset button to Start Process
-                self.start_button.configure(
-                    text="Start Process", fg_color="#1f6aa5", hover_color="#144870"
-                )
+                self.run_on_ui(lambda: self._finish_process(final_message))
 
         thread = threading.Thread(target=process_thread, daemon=True)
         thread.start()
+
+    def _finish_process(self, message: str) -> None:
+        """Reset the extract tab after a process ends. UI thread only."""
+        self.process_running = False
+        self.current_action = None
+        if message:
+            self.add_log(message)
+        self.start_button.configure(
+            text="Mulai Proses",
+            fg_color=COLOR_BLUE,
+            hover_color=COLOR_BLUE_HOVER,
+            state="normal" if self.browser_running else "disabled",
+        )
 
     def stop_process(self):
         """Stop current process"""
@@ -2607,10 +2562,13 @@ class CoreTaxAutoGUI(ctk.CTk):
             percentage: Progress percentage (0-100)
             add_to_log: Whether to add message to log (default True)
         """
-        self.progress_bar.set(percentage / 100)
-        self.progress_label.configure(text=message)
-        if add_to_log:
-            self.add_log(message)
+        def apply():
+            self.progress_bar.set(percentage / 100)
+            self.progress_label.configure(text=message)
+            if add_to_log:
+                self.add_log(message)
+
+        self.run_on_ui(apply)
 
     def add_log(self, message: str):
         """Add message to log (avoids duplicates). Safe to call from any thread."""
