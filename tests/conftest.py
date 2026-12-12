@@ -37,6 +37,52 @@ def _no_chromedriver_download(monkeypatch):
     monkeypatch.setattr(bc_module, "ensure_driver", lambda major: None)
 
 
+@pytest.fixture(scope="module")
+def gui_app():
+    """The main window at its minimum size (900x600), using the example config.
+
+    Skipped when there is no display. The real settings.yaml is reloaded afterwards.
+    """
+    import tkinter as tk
+
+    from src.core.config import config
+    from src.gui.app import CoreTaxAutoGUI
+
+    config.load_config(str(REPO_ROOT / "config" / "settings.yaml.example"))
+    original_check_update = CoreTaxAutoGUI.check_update
+    CoreTaxAutoGUI.check_update = lambda self, silent=False: None
+    try:
+        app = CoreTaxAutoGUI()
+    except tk.TclError as e:
+        CoreTaxAutoGUI.check_update = original_check_update
+        config.load_config()
+        pytest.skip(f"no display: {e}")
+    app.geometry("900x600")
+    app.update()
+    yield app
+    app.destroy()
+    CoreTaxAutoGUI.check_update = original_check_update
+    config.load_config()
+
+
+@pytest.fixture
+def fully_visible():
+    """Assert that a widget is mapped and lies entirely inside the app window."""
+
+    def check(app, widget):
+        app.update()
+        assert widget.winfo_ismapped(), f"{widget} is not shown"
+        ax, ay = app.winfo_rootx(), app.winfo_rooty()
+        aw, ah = app.winfo_width(), app.winfo_height()
+        x, y = widget.winfo_rootx(), widget.winfo_rooty()
+        w, h = widget.winfo_width(), widget.winfo_height()
+        assert ax <= x and ay <= y and x + w <= ax + aw and y + h <= ay + ah, (
+            f"{widget} at ({x},{y},{w}x{h}) is outside the window ({ax},{ay},{aw}x{ah})"
+        )
+
+    return check
+
+
 @pytest.fixture
 def fake_driver():
     """

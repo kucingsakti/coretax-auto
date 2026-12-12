@@ -1,6 +1,7 @@
 """GUI Application using CustomTkinter"""
 
 import os
+import queue
 import threading
 import tkinter as tk
 import xml.etree.ElementTree as ET
@@ -24,6 +25,7 @@ from src.actions.offline_bulk_rename_pdf import OfflineBulkRenamePDFAction
 from src.core.browser_controller import BrowserController
 from src.core.config import config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
+from src.gui.widgets import BrowserStatus, CollapsibleLog
 from src.models.enums import ActionType, AppState, TaxType
 from src.utils.excel_io import cell_to_text, read_excel_text
 from src.utils.logger import log
@@ -33,13 +35,16 @@ from src.utils.xml_parser import parse_xml_errors
 class CoreTaxAutoGUI(ctk.CTk):
     """Main GUI Application"""
 
+    UI_POLL_MS = 50
+
     def __init__(self):
         """Initialize GUI"""
         super().__init__()
 
         # Configure window with version
-        self.title(f"CoreTax Auto v{__version__} - Data Extraction Tool")
-        self.geometry("900x700")
+        self.title(f"CoreTax Auto v{__version__}")
+        self.geometry("1000x720")
+        self.minsize(900, 600)
 
         # Set theme
         ctk.set_appearance_mode(config.get("app.appearance", "dark"))
@@ -60,6 +65,10 @@ class CoreTaxAutoGUI(ctk.CTk):
         # NIK NPWP data storage
         self.nik_npwp_data = []
 
+        # Widget changes requested by worker threads, applied on the main thread
+        self._ui_calls: "queue.SimpleQueue[Callable[[], None]]" = queue.SimpleQueue()
+        self._ui_poll_id = self.after(self.UI_POLL_MS, self._drain_ui_calls)
+
         # Create UI
         self.create_widgets()
 
@@ -78,34 +87,47 @@ class CoreTaxAutoGUI(ctk.CTk):
         """Create all GUI widgets with tab-based layout"""
 
         # Main container
-        main_frame = ctk.CTkFrame(self)
-        main_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        main_frame = ctk.CTkFrame(self, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=12, pady=(8, 12))
 
-        # Header Frame
+        # Header: title, browser state, update check
         header_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
-        header_frame.pack(fill="x", pady=(0, 20))
+        header_frame.pack(fill="x", pady=(0, 4))
 
-        # Title
         title_label = ctk.CTkLabel(
-            header_frame, text="CoreTax Auto", font=ctk.CTkFont(size=24, weight="bold")
+            header_frame, text="CoreTax Auto", font=ctk.CTkFont(size=20, weight="bold")
         )
         title_label.pack(side="left")
 
-        # Update Button
+        ctk.CTkLabel(
+            header_frame,
+            text=f"v{__version__}",
+            font=ctk.CTkFont(size=11),
+            text_color="gray60",
+        ).pack(side="left", padx=(6, 20), pady=(6, 0))
+
+        self.browser_status = BrowserStatus(header_frame)
+        self.browser_status.pack(side="left")
+
         self.update_btn = ctk.CTkButton(
             header_frame,
-            text="🔄 Check Update",
+            text="🔄 Cek Pembaruan",
             command=self.check_update,
-            width=120,
-            height=32,
+            width=140,
+            height=30,
             font=ctk.CTkFont(size=12),
-            fg_color="#444444",
-            hover_color="#333333",
+            fg_color="gray30",
+            hover_color="gray25",
         )
         self.update_btn.pack(side="right")
 
+        # Log panel pinned to the bottom, packed before the tabs so it is never pushed off
+        self.log_panel = CollapsibleLog(main_frame)
+        self.log_panel.pack(side="bottom", fill="x", pady=(8, 0))
+        self.log_text = self.log_panel.textbox
+
         # Create TabView
-        self.tabview = ctk.CTkTabview(main_frame, width=860, height=600)
+        self.tabview = ctk.CTkTabview(main_frame)
         self.tabview.pack(fill="both", expand=True)
 
         # Add tabs
@@ -121,20 +143,6 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.create_cek_import_tab()
         self.create_xml_parser_tab()
         self.create_settings_tab()
-
-        # Shared Log Frame (below tabs, for all operations)
-        shared_log_frame = ctk.CTkFrame(main_frame)
-        shared_log_frame.pack(fill="both", expand=True, pady=(10, 0))
-
-        log_title = ctk.CTkLabel(
-            shared_log_frame, text="Log:", font=ctk.CTkFont(size=14, weight="bold")
-        )
-        log_title.pack(anchor="w", padx=20, pady=(15, 5))
-
-        self.log_text = ctk.CTkTextbox(
-            shared_log_frame, font=ctk.CTkFont(family="Consolas", size=11), height=120
-        )
-        self.log_text.pack(fill="both", expand=True, padx=20, pady=(0, 15))
 
     def create_coretax_tab(self):
         """Create CoreTax data extraction tab"""
@@ -2631,12 +2639,37 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.add_log(message)
 
     def add_log(self, message: str):
-        """Add message to log (avoids duplicates)"""
-        # Avoid duplicate consecutive messages
-        current_text = self.log_text.get("end-2l", "end-1l").strip()
-        if current_text != message:
-            self.log_text.insert("end", f"{message}\n")
-            self.log_text.see("end")
+        """Add message to log (avoids duplicates). Safe to call from any thread."""
+        self.run_on_ui(lambda: self.log_panel.append(message))
+
+    def run_on_ui(self, fn: Callable[[], None]) -> None:
+        """Run `fn` on the Tk main thread: now if already there, else on the next UI poll."""
+        if threading.current_thread() is threading.main_thread():
+            fn()
+        else:
+            self._ui_calls.put(fn)
+
+    def _drain_ui_calls(self) -> None:
+        while True:
+            try:
+                fn = self._ui_calls.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception as e:
+                log.error(f"UI update failed: {e}")
+        self._ui_poll_id = self.after(self.UI_POLL_MS, self._drain_ui_calls)
+
+    def destroy(self):
+        poll_id = getattr(self, "_ui_poll_id", None)
+        if poll_id is not None:
+            try:
+                self.after_cancel(poll_id)
+            except Exception:
+                pass
+            self._ui_poll_id = None
+        super().destroy()
 
     def check_update(self, silent=False):
         """Check for application updates"""
