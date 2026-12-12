@@ -128,7 +128,7 @@ class Config:
                 "timeout": 30000,
                 "download_path": "./data",
                 "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "version_main": None,  # None = auto-detect by undetected-chromedriver
+                "version_main": None,  # None = match the installed Chrome (see chrome_version.py)
             },
             "app": {"log_level": "INFO", "theme": "blue", "appearance": "dark"},
             "update": {

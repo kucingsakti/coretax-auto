@@ -20,6 +20,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from seleniumwire import webdriver
 
+from src.core.chrome_version import detect_chrome_major
 from src.core.config import config, normalize_version_main
 from src.core.proxy_manager import ProxyManager
 from src.utils.logger import log
@@ -220,13 +221,22 @@ class BrowserController:
                 log.warning("No working proxy found, continuing without proxy")
         return seleniumwire_options
 
+    def _resolve_version_main(self) -> Optional[int]:
+        """Chrome major version for ChromeDriver: the pinned setting, else the installed Chrome.
+
+        Left as None, undetected_chromedriver downloads the newest Stable driver,
+        which refuses to start when the installed Chrome is an older release.
+        """
+        version_main = normalize_version_main(config.get("browser.version_main"))
+        if version_main:
+            log.info(f"Using pinned Chrome version: {version_main}")
+            return version_main
+        return detect_chrome_major()
+
     def _try_launch_undetected(self, options) -> bool:
         """Attempt to launch using undetected-chromedriver"""
         try:
             log.info("Attempting undetected_chromedriver...")
-
-            # Just log Chrome version for info - no testing
-            self._ensure_chromedriver_available(test_launch=False)
 
             # CRITICAL: For PyInstaller frozen executables, we must use use_subprocess=False
             # and avoid any operations that could spawn new processes
@@ -236,9 +246,7 @@ class BrowserController:
             
             # Configure undetected_chromedriver to not spawn subprocess
             # This prevents the exe from opening new windows
-            version_main = normalize_version_main(config.get("browser.version_main"))
-            if version_main:
-                log.info(f"Using pinned Chrome version: {version_main}")
+            version_main = self._resolve_version_main()
 
             self.driver = uc.Chrome(
                 options=options,
@@ -286,9 +294,7 @@ class BrowserController:
                 basic_options.add_argument("--incognito")
 
             # CRITICAL: use_subprocess=False prevents new window spawn in PyInstaller
-            version_main = normalize_version_main(config.get("browser.version_main"))
-            if version_main:
-               log.info(f"Using pinned Chrome version for minimal launch: {version_main}")
+            version_main = self._resolve_version_main()
 
             self.driver = uc.Chrome(
                 options=basic_options, 
@@ -581,85 +587,6 @@ class BrowserController:
         return self.driver
 
 
-
-    def _ensure_chromedriver_available(self, test_launch=False):
-        """Ensure chromedriver is available, download if needed (NO TESTING)"""
-        try:
-            log.info("Checking chromedriver availability (no test launch)...")
-
-            # Get Chrome version for logging purposes only
-            chrome_version = self._get_chrome_version()
-            if chrome_version:
-                log.info(f"Detected Chrome version: {chrome_version}")
-            else:
-                log.warning("Could not detect Chrome version")
-
-            # Just log that we're ready - let undetected_chromedriver handle download automatically
-            log.info(
-                "ChromeDriver will be downloaded automatically by undetected_chromedriver if needed"
-            )
-
-        except Exception as e:
-            log.warning(f"Error in chromedriver availability check: {e}")
-            # Continue anyway - undetected_chromedriver will handle it
-
-    def _get_chrome_version(self):
-        """Get installed Chrome version"""
-        try:
-            import re
-            import subprocess
-
-            # Try different methods to get Chrome version
-            version_commands = [
-                # Windows
-                [
-                    "reg",
-                    "query",
-                    "HKEY_CURRENT_USER\\Software\\Google\\Chrome\\BLBeacon",
-                    "/v",
-                    "version",
-                ],
-                [
-                    "powershell",
-                    "-command",
-                    '(Get-Item "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe").VersionInfo.ProductVersion',
-                ],
-                [
-                    "powershell",
-                    "-command",
-                    '(Get-Item "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe").VersionInfo.ProductVersion',
-                ],
-                # Cross-platform
-                ["google-chrome", "--version"],
-                ["chrome", "--version"],
-                ["chromium", "--version"],
-            ]
-
-            for cmd in version_commands:
-                try:
-                    result = subprocess.run(
-                        cmd, capture_output=True, text=True, timeout=10
-                    )
-                    if result.returncode == 0:
-                        output = result.stdout.strip()
-                        # Extract version number
-                        version_match = re.search(r"(\d+\.\d+\.\d+\.\d+)", output)
-                        if version_match:
-                            version = version_match.group(1)
-                            major_version = version.split(".")[0]
-                            log.debug(
-                                f"Found Chrome version: {version} (major: {major_version})"
-                            )
-                            return major_version
-                except Exception:
-                    continue
-
-            log.warning("Could not detect Chrome version using standard methods")
-            return None
-
-        except Exception as e:
-            log.error(f"Error getting Chrome version: {e}")
-            return None
 
     # Manual download methods commented out to prevent recursion issues
     # Let undetected_chromedriver handle all downloads automatically
