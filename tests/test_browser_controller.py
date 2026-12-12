@@ -46,3 +46,67 @@ def test_close_clears_driver():
     bc.is_running = True
     bc.close()
     assert bc.driver is None and bc.is_running is False
+
+
+# --- navigate(): a page whose load event never fires --------------------------
+# The CoreTax login page delivers its DOM in seconds, but one resource keeps the
+# `load` event from firing, so driver.get() hits the page-load timeout
+# ("Timed out receiving message from renderer").
+
+
+def _driver_with_ready_state(ready_state, get_error=None):
+    from unittest.mock import MagicMock
+
+    driver = MagicMock()
+    if get_error is not None:
+        driver.get.side_effect = get_error
+    scripts = []
+
+    def run_script(script, *args):
+        scripts.append(script)
+        return ready_state if "readyState" in script else None
+
+    driver.execute_script.side_effect = run_script
+    return driver, scripts
+
+
+def test_navigate_ok():
+    from src.core.browser_controller import BrowserController
+
+    bc = BrowserController()
+    bc.driver, _ = _driver_with_ready_state("complete")
+    assert bc.navigate("https://example.test/") is True
+    bc.driver.get.assert_called_once_with("https://example.test/")
+
+
+def test_navigate_timeout_with_dom_ready_stops_loading_and_continues():
+    from selenium.common.exceptions import TimeoutException
+
+    from src.core.browser_controller import BrowserController
+
+    bc = BrowserController()
+    bc.driver, scripts = _driver_with_ready_state(
+        "interactive", TimeoutException("Timed out receiving message from renderer: 28.837")
+    )
+    assert bc.navigate("https://example.test/login") is True
+    assert any("window.stop()" in s for s in scripts)
+
+
+def test_navigate_timeout_before_dom_ready_fails():
+    from selenium.common.exceptions import TimeoutException
+
+    from src.core.browser_controller import BrowserController
+
+    bc = BrowserController()
+    bc.driver, _ = _driver_with_ready_state("loading", TimeoutException("timeout"))
+    assert bc.navigate("https://example.test/login") is False
+
+
+def test_navigate_other_error_fails():
+    from selenium.common.exceptions import WebDriverException
+
+    from src.core.browser_controller import BrowserController
+
+    bc = BrowserController()
+    bc.driver, _ = _driver_with_ready_state("complete", WebDriverException("net::ERR_NAME_NOT_RESOLVED"))
+    assert bc.navigate("https://example.test/") is False

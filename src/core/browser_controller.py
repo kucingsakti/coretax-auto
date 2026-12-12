@@ -335,12 +335,37 @@ class BrowserController:
                 return False
 
             log.info(f"Navigating to {url}")
-            self.driver.get(url)
+            try:
+                self.driver.get(url)
+            except TimeoutException as e:
+                return self._continue_after_load_timeout(url, e)
             return True
 
         except Exception as e:
             log.error(f"Error navigating to {url}: {e}")
             return False
+
+    def _continue_after_load_timeout(self, url: str, error: Exception) -> bool:
+        """Accept a page whose DOM is ready even though its load event never fired.
+
+        The CoreTax login page delivers its DOM in seconds, but a slow resource can
+        keep the `load` event from firing until the page-load timeout. Callers wait
+        for the elements they need, so a parsed DOM is enough to carry on.
+        """
+        try:
+            self.driver.execute_script("window.stop();")
+            ready_state = self.driver.execute_script("return document.readyState")
+        except Exception as e:
+            log.error(f"Error navigating to {url}: {error} (and could not stop loading: {e})")
+            return False
+        if ready_state in ("interactive", "complete"):
+            log.warning(
+                f"Halaman {url} belum selesai dimuat setelah batas waktu; "
+                f"pemuatan dihentikan dan proses dilanjutkan (readyState={ready_state})"
+            )
+            return True
+        log.error(f"Error navigating to {url}: {error} (readyState={ready_state})")
+        return False
 
     def auto_login(self) -> bool:
         """
