@@ -16,6 +16,15 @@ def pump(app, until, timeout=3.0):
     return until()
 
 
+def show_tab(app, name):
+    """Select a tab and let CTkTabview's delayed (100 ms) hide of the other tabs run.
+
+    Two set() calls within 100 ms would otherwise hide the second tab again.
+    """
+    app.tabview.set(name)
+    pump(app, lambda: False, timeout=0.2)
+
+
 def test_window_defaults(gui_app):
     # CTk.minsize() with no arguments is not a getter; CTk keeps the unscaled values here
     assert (gui_app._min_width, gui_app._min_height) == (900, 600)
@@ -112,7 +121,7 @@ def test_offline_import_start_stays_enabled_when_browser_idle(gui_app):
 
 
 def test_extract_controls_visible(gui_app, fully_visible):
-    gui_app.tabview.set("Ekstrak Data CoreTax")
+    show_tab(gui_app, "Ekstrak Data CoreTax")
     for widget in (gui_app.launch_button, gui_app.start_button, gui_app.progress_bar, gui_app.progress_label):
         fully_visible(gui_app, widget)
     assert gui_app.start_button.cget("text") == "Mulai Proses"
@@ -136,7 +145,7 @@ def test_action_radios_keep_enum_values(gui_app):
 
 
 def test_mode_only_for_download_actions(gui_app):
-    gui_app.tabview.set("Ekstrak Data CoreTax")
+    show_tab(gui_app, "Ekstrak Data CoreTax")
     try:
         gui_app.action_var.set(ActionType.DOWNLOAD_PDF.value)
         gui_app._refresh_mode_visibility()
@@ -159,3 +168,63 @@ def test_process_finish_resets_start_button(gui_app):
     assert gui_app.start_button.cget("text") == "Mulai Proses"
     assert gui_app.process_running is False
     assert "Proses selesai" in gui_app.log_panel.preview_label.cget("text")
+
+
+def test_nik_controls_visible(gui_app, fully_visible):
+    show_tab(gui_app, "Cek NIK NPWP")
+    for widget in (
+        gui_app.launch_button_nik,
+        gui_app.start_validation_button,
+        gui_app.stop_validation_button,
+        gui_app.nik_npwp_status,
+    ):
+        fully_visible(gui_app, widget)
+    assert gui_app.start_validation_button.cget("text") == "Mulai Validasi"
+    assert gui_app.stop_validation_button.cget("text") == "Hentikan"
+
+
+def test_import_controls_visible(gui_app, fully_visible):
+    show_tab(gui_app, "Cek Import CoreTax")
+    for widget in (
+        gui_app.launch_import_btn,
+        gui_app.start_import_btn,
+        gui_app.stop_import_btn,
+        gui_app.download_pdf_import_btn,
+    ):
+        fully_visible(gui_app, widget)
+    assert gui_app.start_import_btn.cget("text") == "Mulai Proses"
+    assert gui_app.stop_import_btn.cget("text") == "Hentikan"
+
+
+def test_import_finish_restores_buttons_for_mode(gui_app):
+    try:
+        gui_app._set_browser_state("idle")
+        gui_app.stop_import_btn.configure(state="normal")
+        gui_app.process_running = True
+        gui_app._finish_import_process()
+        assert gui_app.process_running is False
+        assert gui_app.stop_import_btn.cget("state") == "disabled"
+        assert gui_app.start_import_btn.cget("state") == "disabled"
+
+        gui_app.import_mode_var.set("offline")
+        gui_app._finish_import_process()
+        assert gui_app.start_import_btn.cget("state") == "normal"
+    finally:
+        gui_app.import_mode_var.set("auto")
+        gui_app._set_browser_state("idle")
+
+
+def test_nik_finish_restores_buttons(gui_app):
+    try:
+        gui_app._set_browser_state("ready")
+        gui_app.stop_validation_button.configure(state="normal")
+        gui_app.launch_button_nik.configure(state="disabled")
+        gui_app.process_running = True
+        gui_app._finish_validation("Validasi gagal!", "error")
+        assert gui_app.process_running is False
+        assert gui_app.stop_validation_button.cget("state") == "disabled"
+        assert gui_app.launch_button_nik.cget("state") == "normal"
+        assert gui_app.start_validation_button.cget("state") == "normal"
+        assert gui_app.nik_npwp_status.cget("text") == "Validasi gagal!"
+    finally:
+        gui_app._set_browser_state("idle")

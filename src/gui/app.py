@@ -39,6 +39,7 @@ from src.gui.widgets import (
     BrowserStatus,
     CollapsibleLog,
     make_action_bar,
+    style_treeviews,
 )
 from src.models.enums import ActionType, AppState, TaxType
 from src.utils.excel_io import cell_to_text, read_excel_text
@@ -150,6 +151,8 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.tabview.add("Cek Import CoreTax")
         self.tabview.add("XML Parser")
         self.tabview.add("Settings")
+
+        style_treeviews()
 
         # Create content for each tab
         self.create_coretax_tab()
@@ -331,116 +334,146 @@ class CoreTaxAutoGUI(ctk.CTk):
         """Create NIK NPWP management tab"""
         tab = self.tabview.tab("Cek NIK NPWP")
 
-        # Create scrollable container for entire tab content
-        scrollable_container = ctk.CTkScrollableFrame(tab)
-        scrollable_container.pack(fill="both", expand=True, padx=5, pady=5)
+        # Action bar pinned to the bottom
+        bar = make_action_bar(tab)
+        bar_buttons = ctk.CTkFrame(bar, fg_color="transparent")
+        bar_buttons.pack(fill="x", padx=15, pady=(12, 4))
 
-        # Input Frame
+        self.use_proxy_var_nik = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(
+            bar_buttons,
+            text="Gunakan proxy",
+            variable=self.use_proxy_var_nik,
+            font=ctk.CTkFont(size=12),
+        ).pack(side="left", padx=(0, 15))
+
+        self.launch_button_nik = ctk.CTkButton(
+            bar_buttons,
+            text="Buka Browser",
+            command=self.toggle_browser_nik,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
+        )
+        self.launch_button_nik.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.start_validation_button = ctk.CTkButton(
+            bar_buttons,
+            text="Mulai Validasi",
+            command=self.start_nik_npwp_validation,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            fg_color=COLOR_BLUE,
+            hover_color=COLOR_BLUE_HOVER,
+            state="disabled",
+        )
+        self.start_validation_button.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.stop_validation_button = ctk.CTkButton(
+            bar_buttons,
+            text="Hentikan",
+            command=self.stop_nik_npwp_validation,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            width=110,
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            state="disabled",
+        )
+        self.stop_validation_button.pack(side="left")
+
+        self.nik_npwp_status = ctk.CTkLabel(
+            bar,
+            text="Belum ada data. Impor dari Excel atau tambah manual.",
+            font=ctk.CTkFont(size=12),
+            text_color="gray",
+            anchor="w",
+        )
+        self.nik_npwp_status.pack(fill="x", padx=15, pady=(0, 8))
+
+        # Scrollable content
+        scrollable_container = ctk.CTkScrollableFrame(tab)
+        scrollable_container.pack(fill="both", expand=True, padx=5, pady=(5, 0))
+
         input_frame = ctk.CTkFrame(scrollable_container)
         input_frame.pack(fill="x", pady=(0, 10))
+        self._section_label(input_frame, "Input NIK dan NPWP")
 
-        # Title
-        input_title = ctk.CTkLabel(
-            input_frame,
-            text="Input NIK dan NPWP",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        )
-        input_title.pack(anchor="w", padx=20, pady=(20, 10))
-
-        # Import Excel Button
         import_frame = ctk.CTkFrame(input_frame, fg_color="transparent")
-        import_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        import_button = ctk.CTkButton(
+        import_frame.pack(fill="x", padx=20, pady=(0, 10))
+        ctk.CTkButton(
             import_frame,
-            text="📁 Import dari Excel",
+            text="📁 Impor dari Excel",
             command=self.import_excel,
             font=ctk.CTkFont(size=13),
-            height=35,
-            fg_color="#1f6aa5",
-            hover_color="#144870",
-        )
-        import_button.pack(side="left", padx=(0, 10))
-
-        import_info = ctk.CTkLabel(
+            height=34,
+            fg_color=COLOR_BLUE,
+            hover_color=COLOR_BLUE_HOVER,
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(
             import_frame,
             text="Format Excel: kolom 'NIK' dan 'NPWP'",
             font=ctk.CTkFont(size=11),
             text_color="gray",
-        )
-        import_info.pack(side="left")
+        ).pack(side="left")
 
-        # Manual Input Section
         manual_frame = ctk.CTkFrame(input_frame, fg_color="transparent")
         manual_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        # NIK Input
-        nik_label = ctk.CTkLabel(manual_frame, text="NIK:", font=ctk.CTkFont(size=12))
-        nik_label.pack(side="left", padx=(0, 5))
-
+        ctk.CTkLabel(manual_frame, text="NIK:", font=ctk.CTkFont(size=12)).pack(
+            side="left", padx=(0, 5)
+        )
         self.nik_entry = ctk.CTkEntry(
-            manual_frame,
-            placeholder_text="16 digit",
-            width=200,
-            font=ctk.CTkFont(size=12),
+            manual_frame, placeholder_text="16 digit", width=200, font=ctk.CTkFont(size=12)
         )
         self.nik_entry.pack(side="left", padx=(0, 15))
-
-        # NPWP Input
-        npwp_label = ctk.CTkLabel(manual_frame, text="NPWP:", font=ctk.CTkFont(size=12))
-        npwp_label.pack(side="left", padx=(0, 5))
-
+        ctk.CTkLabel(manual_frame, text="NPWP:", font=ctk.CTkFont(size=12)).pack(
+            side="left", padx=(0, 5)
+        )
         self.npwp_entry = ctk.CTkEntry(
-            manual_frame,
-            placeholder_text="15 digit",
-            width=200,
-            font=ctk.CTkFont(size=12),
+            manual_frame, placeholder_text="15 digit", width=200, font=ctk.CTkFont(size=12)
         )
         self.npwp_entry.pack(side="left", padx=(0, 15))
-
-        # Add Button
-        add_button = ctk.CTkButton(
+        ctk.CTkButton(
             manual_frame,
             text="➕ Tambah",
             command=self.add_nik_npwp,
             font=ctk.CTkFont(size=12),
             width=100,
             height=32,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
-        )
-        add_button.pack(side="left")
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
+        ).pack(side="left")
 
-        # Data Table Frame
+        # Table with its own actions in the header
         table_frame = ctk.CTkFrame(scrollable_container)
         table_frame.pack(fill="both", expand=True, pady=(0, 10))
 
-        table_title = ctk.CTkLabel(
-            table_frame,
-            text="Data NIK dan NPWP",
-            font=ctk.CTkFont(size=14, weight="bold"),
+        table_header = ctk.CTkFrame(table_frame, fg_color="transparent")
+        table_header.pack(fill="x", padx=20, pady=(15, 8))
+        ctk.CTkLabel(
+            table_header, text="Data NIK dan NPWP", font=ctk.CTkFont(size=14, weight="bold")
+        ).pack(side="left")
+        ctk.CTkButton(
+            table_header,
+            text="🗑️ Hapus Data",
+            command=self.clear_nik_npwp_data,
+            width=120,
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+        ).pack(side="right")
+        self.export_button = ctk.CTkButton(
+            table_header,
+            text="💾 Ekspor XLSX",
+            command=self.export_to_xlsx,
+            width=120,
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
         )
-        table_title.pack(anchor="w", padx=20, pady=(20, 5))
+        self.export_button.pack(side="right", padx=(0, 10))
 
-        # Create Treeview for data (Requirements: Performance optimization for 10k rows)
         tree_container = ctk.CTkFrame(table_frame)
-        tree_container.pack(fill="both", expand=True, padx=20, pady=(0, 10))
-
-        # Configure Treeview style
-        style = ttk.Style()
-        style.theme_use("default")
-        style.configure(
-            "Treeview",
-            background="#2b2b2b",
-            foreground="white",
-            fieldbackground="#2b2b2b",
-            borderwidth=0,
-        )
-        style.map("Treeview", background=[("selected", "#1f6aa5")])
-        style.configure(
-            "Treeview.Heading", background="#1f6aa5", foreground="white", relief="flat"
-        )
-        style.map("Treeview.Heading", background=[("active", "#144870")])
+        tree_container.pack(fill="both", expand=True, padx=20, pady=(0, 15))
 
         self.tree = ttk.Treeview(
             tree_container,
@@ -448,138 +481,25 @@ class CoreTaxAutoGUI(ctk.CTk):
             show="headings",
             height=10,
         )
-
-        # Define headings
-        self.tree.heading("No", text="No")
-        self.tree.heading("NIK", text="NIK")
-        self.tree.heading("NPWP", text="NPWP")
-        self.tree.heading("Nama", text="Nama")
-        self.tree.heading("Status", text="Status")
-
-        # Define columns
-        self.tree.column("No", width=50, anchor="center")
-        self.tree.column("NIK", width=150, anchor="center")
-        self.tree.column("NPWP", width=150, anchor="center")
-        self.tree.column("Nama", width=250, anchor="w")
-        self.tree.column("Status", width=100, anchor="center")
+        for column, width, anchor in (
+            ("No", 50, "center"),
+            ("NIK", 150, "center"),
+            ("NPWP", 150, "center"),
+            ("Nama", 250, "w"),
+            ("Status", 100, "center"),
+        ):
+            self.tree.heading(column, text=column)
+            self.tree.column(column, width=width, anchor=anchor)
 
         # Row colours per status: "Invalid" = not registered in CoreTax,
         # "Error" = could not be checked (re-validated on the next run)
         self.tree.tag_configure("Invalid", foreground="#FF6B6B")
         self.tree.tag_configure("Error", foreground="#FFA726")
 
-        # Add scrollbar
-        scrollbar = ttk.Scrollbar(
-            tree_container, orient="vertical", command=self.tree.yview
-        )
+        scrollbar = ttk.Scrollbar(tree_container, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
-
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
-
-        # Browser Control Frame (for NIK NPWP validation)
-        browser_control_frame = ctk.CTkFrame(scrollable_container)
-        browser_control_frame.pack(fill="x", pady=(0, 10))
-
-        browser_title = ctk.CTkLabel(
-            browser_control_frame,
-            text="Browser Control",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        )
-        browser_title.pack(anchor="w", padx=20, pady=(20, 5))
-
-        # Proxy checkbox for NIK NPWP tab
-        self.use_proxy_var_nik = ctk.BooleanVar(value=True)
-        proxy_checkbox_nik = ctk.CTkCheckBox(
-            browser_control_frame,
-            text="Gunakan Proxy (dengan validasi otomatis)",
-            variable=self.use_proxy_var_nik,
-            font=ctk.CTkFont(size=12),
-        )
-        proxy_checkbox_nik.pack(anchor="w", padx=20, pady=(0, 10))
-
-        # Browser control buttons
-        browser_button_frame = ctk.CTkFrame(
-            browser_control_frame, fg_color="transparent"
-        )
-        browser_button_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        self.launch_button_nik = ctk.CTkButton(
-            browser_button_frame,
-            text="Launch Browser",
-            command=self.toggle_browser_nik,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            height=40,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
-        )
-        self.launch_button_nik.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
-        self.start_validation_button = ctk.CTkButton(
-            browser_button_frame,
-            text="Start Validation",
-            command=self.start_nik_npwp_validation,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            height=40,
-            state="disabled",
-        )
-        self.start_validation_button.pack(
-            side="left", fill="x", expand=True, padx=(10, 10)
-        )
-
-        self.stop_validation_button = ctk.CTkButton(
-            browser_button_frame,
-            text="Stop Validation",
-            command=self.stop_nik_npwp_validation,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            height=40,
-            fg_color="#A52A2A",
-            hover_color="#800000",
-            state="disabled",
-        )
-        self.stop_validation_button.pack(
-            side="left", fill="x", expand=True, padx=(0, 0)
-        )
-
-        # Action Buttons Frame
-        action_frame = ctk.CTkFrame(scrollable_container)
-        action_frame.pack(fill="x", pady=(0, 10))
-
-        button_container = ctk.CTkFrame(action_frame, fg_color="transparent")
-        button_container.pack(fill="x", padx=20, pady=(15, 15))
-
-        # Export Button
-        self.export_button = ctk.CTkButton(
-            button_container,
-            text="💾 Export ke XLSX",
-            command=self.export_to_xlsx,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            height=40,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
-        )
-        self.export_button.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
-        # Clear Button
-        clear_button = ctk.CTkButton(
-            button_container,
-            text="🗑️ Clear Data",
-            command=self.clear_nik_npwp_data,
-            font=ctk.CTkFont(size=13, weight="bold"),
-            height=40,
-            fg_color="#B71C1C",
-            hover_color="#8B0000",
-        )
-        clear_button.pack(side="left", fill="x", expand=True, padx=(10, 0))
-
-        # Status Label
-        self.nik_npwp_status = ctk.CTkLabel(
-            action_frame,
-            text="Belum ada data. Import dari Excel atau tambah manual.",
-            font=ctk.CTkFont(size=11),
-            text_color="gray",
-        )
-        self.nik_npwp_status.pack(padx=20, pady=(0, 15))
 
     def create_xml_parser_tab(self):
         """Create XML Parser tab"""
@@ -827,25 +747,77 @@ class CoreTaxAutoGUI(ctk.CTk):
         """Create Cek Import CoreTax tab"""
         tab = self.tabview.tab("Cek Import CoreTax")
 
-        # Scrollable container
-        scrollable_container = ctk.CTkScrollableFrame(tab)
-        scrollable_container.pack(fill="both", expand=True, padx=5, pady=5)
+        # Action bar pinned to the bottom
+        bar = make_action_bar(tab)
+        bar_buttons = ctk.CTkFrame(bar, fg_color="transparent")
+        bar_buttons.pack(fill="x", padx=15, pady=12)
 
-        # --- Configuration Frame ---
+        self.use_proxy_import_var = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(
+            bar_buttons,
+            text="Gunakan proxy",
+            variable=self.use_proxy_import_var,
+            font=ctk.CTkFont(size=12),
+        ).pack(side="left", padx=(0, 15))
+
+        self.launch_import_btn = ctk.CTkButton(
+            bar_buttons,
+            text="Buka Browser",
+            command=self.toggle_browser_import,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
+        )
+        self.launch_import_btn.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.start_import_btn = ctk.CTkButton(
+            bar_buttons,
+            text="Mulai Proses",
+            command=self.start_import_process,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            fg_color=COLOR_BLUE,
+            hover_color=COLOR_BLUE_HOVER,
+            state="disabled",
+        )
+        self.start_import_btn.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        self.stop_import_btn = ctk.CTkButton(
+            bar_buttons,
+            text="Hentikan",
+            command=self.stop_import_process,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=38,
+            width=110,
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            state="disabled",
+        )
+        self.stop_import_btn.pack(side="left", padx=(0, 8))
+
+        self.download_pdf_import_btn = ctk.CTkButton(
+            bar_buttons,
+            text="Download PDF",
+            command=self.download_pdf_import,
+            height=38,
+            width=130,
+            fg_color="gray30",
+            hover_color="gray25",
+        )
+        self.download_pdf_import_btn.pack(side="left")
+
+        # Scrollable content
+        scrollable_container = ctk.CTkScrollableFrame(tab)
+        scrollable_container.pack(fill="both", expand=True, padx=5, pady=(5, 0))
+
         config_frame = ctk.CTkFrame(scrollable_container)
         config_frame.pack(fill="x", pady=(0, 10))
 
-        # Tax Type Selection
-        ctk.CTkLabel(
-            config_frame,
-            text="Pilih Tipe Pajak:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(anchor="w", padx=20, pady=(15, 5))
-
+        self._section_label(config_frame, "Tipe Pajak")
         self.import_tax_type_var = ctk.StringVar(value=TaxType.PAJAK_KELUARAN.value)
         tax_radios = ctk.CTkFrame(config_frame, fg_color="transparent")
-        tax_radios.pack(fill="x", padx=20, pady=(0, 15))
-
+        tax_radios.pack(fill="x", padx=20)
         for tax_type in TaxType:
             ctk.CTkRadioButton(
                 tax_radios,
@@ -855,247 +827,107 @@ class CoreTaxAutoGUI(ctk.CTk):
                 font=ctk.CTkFont(size=12),
             ).pack(side="left", padx=(0, 20))
 
-        # Masa Pajak (Tax Period) Selection
+        self._section_label(config_frame, "Masa Pajak")
         masa_pajak_frame = ctk.CTkFrame(config_frame, fg_color="transparent")
-        masa_pajak_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        ctk.CTkLabel(
-            masa_pajak_frame,
-            text="Masa Pajak:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(side="left", padx=(0, 10))
-
-        # Month dropdown
-        self.bulan_options = [
-            "Januari",
-            "Februari",
-            "Maret",
-            "April",
-            "Mei",
-            "Juni",
-            "Juli",
-            "Agustus",
-            "September",
-            "Oktober",
-            "November",
-            "Desember",
-        ]
+        masa_pajak_frame.pack(fill="x", padx=20)
         self.import_bulan_var = ctk.StringVar(value=self.bulan_options[0])
         ctk.CTkComboBox(
             masa_pajak_frame,
             values=self.bulan_options,
             variable=self.import_bulan_var,
-            width=120,
+            width=130,
             font=ctk.CTkFont(size=12),
         ).pack(side="left", padx=(0, 10))
-
-        # Year dropdown
-        current_year = datetime.now().year
-        self.tahun_options = [
-            str(year) for year in range(current_year, current_year - 5, -1)
-        ]
-        self.import_tahun_var = ctk.StringVar(value=str(current_year))
+        self.import_tahun_var = ctk.StringVar(value=self.tahun_options[0])
         ctk.CTkComboBox(
             masa_pajak_frame,
             values=self.tahun_options,
             variable=self.import_tahun_var,
-            width=80,
+            width=90,
             font=ctk.CTkFont(size=12),
         ).pack(side="left")
 
-        # Download Mode Selection
-        ctk.CTkLabel(
-            config_frame,
-            text="Mode Download:",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(anchor="w", padx=20, pady=(0, 5))
-
+        self._section_label(config_frame, "Mode")
         self.import_mode_var = ctk.StringVar(value="auto")
         mode_radios = ctk.CTkFrame(config_frame, fg_color="transparent")
-        mode_radios.pack(fill="x", padx=20, pady=(0, 15))
+        mode_radios.pack(fill="x", padx=20, pady=(0, 16))
+        for text, value in (
+            ("Otomatis penuh", "auto"),
+            ("Manual (pantau klik)", "manual"),
+            ("Rename PDF offline (massal)", "offline"),
+        ):
+            ctk.CTkRadioButton(
+                mode_radios,
+                text=text,
+                variable=self.import_mode_var,
+                value=value,
+                font=ctk.CTkFont(size=12),
+                command=self._update_ui_after_mode_change,
+            ).pack(side="left", padx=(0, 20))
 
-        ctk.CTkRadioButton(
-            mode_radios,
-            text="Auto (Full Automation)",
-            variable=self.import_mode_var,
-            value="auto",
-            font=ctk.CTkFont(size=12),
-            command=self._update_ui_after_mode_change,
-        ).pack(side="left", padx=(0, 20))
-
-        ctk.CTkRadioButton(
-            mode_radios,
-            text="Manual (Click Tracking)",
-            variable=self.import_mode_var,
-            value="manual",
-            font=ctk.CTkFont(size=12),
-            command=self._update_ui_after_mode_change,
-        ).pack(side="left", padx=(0, 20))
-
-        ctk.CTkRadioButton(
-            mode_radios,
-            text="Offline Bulk Rename PDF",
-            variable=self.import_mode_var,
-            value="offline",
-            font=ctk.CTkFont(size=12),
-            command=self._update_ui_after_mode_change,
-        ).pack(side="left")
-
-        # --- File Input Section ---
         file_frame = ctk.CTkFrame(scrollable_container)
         file_frame.pack(fill="x", pady=(0, 10))
 
-        ctk.CTkLabel(
-            file_frame,
-            text="Input File (.xlsx / .xml)",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(anchor="w", padx=20, pady=(15, 10))
-
+        self._section_label(file_frame, "Berkas Masukan (.xlsx / .xml)")
         input_inner_frame = ctk.CTkFrame(file_frame, fg_color="transparent")
-        input_inner_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        self.import_file_path = ctk.CTkEntry(input_inner_frame, width=400)
+        input_inner_frame.pack(fill="x", padx=20)
+        self.import_file_path = ctk.CTkEntry(input_inner_frame, width=420)
         self.import_file_path.pack(side="left", padx=(0, 10))
-
         ctk.CTkButton(
-            input_inner_frame,
-            text="Pilih File...",
-            width=100,
-            command=self.select_import_file,
+            input_inner_frame, text="Pilih Berkas…", width=110, command=self.select_import_file
         ).pack(side="left")
 
-        # PDF Directory Selection (for offline mode)
-        ctk.CTkLabel(
-            file_frame,
-            text="Direktori PDF (untuk Offline Mode)",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(anchor="w", padx=20, pady=(10, 10))
-
+        self._section_label(file_frame, "Folder PDF (untuk mode offline)")
         pdf_dir_inner_frame = ctk.CTkFrame(file_frame, fg_color="transparent")
-        pdf_dir_inner_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        self.import_pdf_dir_path = ctk.CTkEntry(pdf_dir_inner_frame, width=400)
+        pdf_dir_inner_frame.pack(fill="x", padx=20, pady=(0, 16))
+        self.import_pdf_dir_path = ctk.CTkEntry(pdf_dir_inner_frame, width=420)
         self.import_pdf_dir_path.pack(side="left", padx=(0, 10))
-
         self.select_pdf_dir_btn = ctk.CTkButton(
-            pdf_dir_inner_frame,
-            text="Pilih Folder...",
-            width=100,
-            command=self.select_pdf_directory,
+            pdf_dir_inner_frame, text="Pilih Folder…", width=110, command=self.select_pdf_directory
         )
         self.select_pdf_dir_btn.pack(side="left")
 
-        # --- Browser Control ---
-        browser_frame = ctk.CTkFrame(scrollable_container)
-        browser_frame.pack(fill="x", pady=(0, 10))
-
-        ctk.CTkLabel(
-            browser_frame,
-            text="Browser Control",
-            font=ctk.CTkFont(size=14, weight="bold"),
-        ).pack(anchor="w", padx=20, pady=(15, 5))
-
-        self.use_proxy_import_var = ctk.BooleanVar(value=True)
-        ctk.CTkCheckBox(
-            browser_frame, text="Gunakan Proxy", variable=self.use_proxy_import_var
-        ).pack(anchor="w", padx=20, pady=(0, 10))
-
-        browser_btn_frame = ctk.CTkFrame(browser_frame, fg_color="transparent")
-        browser_btn_frame.pack(fill="x", padx=20, pady=(0, 15))
-
-        self.launch_import_btn = ctk.CTkButton(
-            browser_btn_frame,
-            text="Launch Browser",
-            command=self.toggle_browser_import,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
-        )
-        self.launch_import_btn.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
-        # --- Process Control ---
-        process_frame = ctk.CTkFrame(scrollable_container)
-        process_frame.pack(fill="x", pady=(0, 10))
-
-        ctrl_btn_frame = ctk.CTkFrame(process_frame, fg_color="transparent")
-        ctrl_btn_frame.pack(fill="x", padx=20, pady=20)
-
-        self.start_import_btn = ctk.CTkButton(
-            ctrl_btn_frame,
-            text="Start Process",
-            command=self.start_import_process,
-            state="disabled",
-        )
-        self.start_import_btn.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
-        self.stop_import_btn = ctk.CTkButton(
-            ctrl_btn_frame,
-            text="Stop Process",
-            command=self.stop_import_process,
-            fg_color="#A52A2A",
-            hover_color="#800000",
-            state="disabled",
-        )
-        self.stop_import_btn.pack(side="left", fill="x", expand=True, padx=(0, 10))
-
-        self.download_pdf_import_btn = ctk.CTkButton(
-            ctrl_btn_frame,
-            text="Download PDF",
-            command=self.download_pdf_import,
-            fg_color="#1F6AA5",
-            hover_color="#144870",
-            state="normal",
-        )
-        self.download_pdf_import_btn.pack(side="left", fill="x", expand=True)
-
-        # --- Result Table ---
+        # Result table with its own actions in the header
         table_frame = ctk.CTkFrame(scrollable_container)
         table_frame.pack(fill="both", expand=True)
 
         table_header = ctk.CTkFrame(table_frame, fg_color="transparent")
-        table_header.pack(fill="x", padx=20, pady=(15, 10))
-
+        table_header.pack(fill="x", padx=20, pady=(15, 8))
         ctk.CTkLabel(
-            table_header,
-            text="Hasil Pengecekan",
-            font=ctk.CTkFont(size=14, weight="bold"),
+            table_header, text="Hasil Pengecekan", font=ctk.CTkFont(size=14, weight="bold")
         ).pack(side="left")
 
-        res_btn_frame = ctk.CTkFrame(table_header, fg_color="transparent")
-        res_btn_frame.pack(side="right")
-
-        self.clear_import_btn = ctk.CTkButton(
-            res_btn_frame,
-            text="Clear Data",
-            width=100,
-            command=self.clear_import_data,
-            fg_color="#B71C1C",
-            hover_color="#8B0000",
-            state="disabled",
-        )
-        self.clear_import_btn.pack(side="left", padx=(0, 10))
-
-        self.copy_import_btn = ctk.CTkButton(
-            res_btn_frame,
-            text="Copy Table",
-            width=100,
-            command=self.copy_import_results,
-            fg_color="gray",
-            state="disabled",
-        )
-        self.copy_import_btn.pack(side="left", padx=(0, 10))
-
         self.export_import_btn = ctk.CTkButton(
-            res_btn_frame,
-            text="Export Excel",
-            width=100,
+            table_header,
+            text="Ekspor Excel",
+            width=110,
             command=self.export_import_results,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
             state="disabled",
         )
-        self.export_import_btn.pack(side="left")
+        self.export_import_btn.pack(side="right")
+        self.copy_import_btn = ctk.CTkButton(
+            table_header,
+            text="Salin Tabel",
+            width=110,
+            command=self.copy_import_results,
+            fg_color="gray30",
+            hover_color="gray25",
+            state="disabled",
+        )
+        self.copy_import_btn.pack(side="right", padx=(0, 10))
+        self.clear_import_btn = ctk.CTkButton(
+            table_header,
+            text="Hapus Data",
+            width=110,
+            command=self.clear_import_data,
+            fg_color=COLOR_RED,
+            hover_color=COLOR_RED_HOVER,
+            state="disabled",
+        )
+        self.clear_import_btn.pack(side="right", padx=(0, 10))
 
-        # Treeview
         tree_container = ctk.CTkFrame(table_frame)
         tree_container.pack(fill="both", expand=True, padx=20, pady=(0, 15))
 
@@ -1105,22 +937,17 @@ class CoreTaxAutoGUI(ctk.CTk):
             show="headings",
             height=10,
         )
+        for column, text, width, anchor in (
+            ("No", "No", 50, "center"),
+            ("Referensi", "Referensi", 150, "w"),
+            ("Status", "Status", 100, "center"),
+            ("Validation", "Hasil Validasi", 400, "w"),
+        ):
+            self.import_tree.heading(column, text=text)
+            self.import_tree.column(column, width=width, anchor=anchor)
 
-        self.import_tree.heading("No", text="No")
-        self.import_tree.heading("Referensi", text="Referensi")
-        self.import_tree.heading("Status", text="Status")
-        self.import_tree.heading("Validation", text="Hasil Validasi")
-
-        self.import_tree.column("No", width=50, anchor="center")
-        self.import_tree.column("Referensi", width=150, anchor="w")
-        self.import_tree.column("Status", width=100, anchor="center")
-        self.import_tree.column("Validation", width=400, anchor="w")
-
-        scrolly = ttk.Scrollbar(
-            tree_container, orient="vertical", command=self.import_tree.yview
-        )
+        scrolly = ttk.Scrollbar(tree_container, orient="vertical", command=self.import_tree.yview)
         self.import_tree.configure(yscrollcommand=scrolly.set)
-
         self.import_tree.pack(side="left", fill="both", expand=True)
         scrolly.pack(side="right", fill="y")
 
@@ -1314,7 +1141,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
                 if success:
                     self.import_data = action.data
-                    self.after(0, self.refresh_import_table)
+                    self.run_on_ui(self.refresh_import_table)
                     self.notifications.success("Proses selesai!")
                 else:
                     self.notifications.error("Proses gagal atau dihentikan.")
@@ -1323,11 +1150,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 log.error(f"Import process error: {e}")
                 self.notifications.error(f"Error: {e}")
             finally:
-                self.process_running = False
-                self.current_action = None
-                self.start_import_btn.configure(state="normal")
-                self.launch_import_btn.configure(state="normal")
-                self.stop_import_btn.configure(state="disabled")
+                self.run_on_ui(self._finish_import_process)
 
         threading.Thread(target=process_thread, daemon=True).start()
 
@@ -1382,7 +1205,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                             }
                         )
 
-                    self.after(0, self.refresh_import_table)
+                    self.run_on_ui(self.refresh_import_table)
                     self.notifications.success(
                         f"Proses selesai! Renamed: {action.renamed_count}, "
                         f"Not Found: {action.not_found_count}, Errors: {action.error_count}"
@@ -1394,12 +1217,16 @@ class CoreTaxAutoGUI(ctk.CTk):
                 log.error(f"Offline rename process error: {e}")
                 self.notifications.error(f"Error: {e}")
             finally:
-                self.process_running = False
-                self.current_action = None
-                self.start_import_btn.configure(state="normal")
-                self.stop_import_btn.configure(state="disabled")
+                self.run_on_ui(self._finish_import_process)
 
         threading.Thread(target=process_thread, daemon=True).start()
+
+    def _finish_import_process(self) -> None:
+        """Reset the Cek Import tab after a run ends. UI thread only."""
+        self.process_running = False
+        self.current_action = None
+        self.stop_import_btn.configure(state="disabled")
+        self._set_browser_state(self.browser_status.state)
 
     def download_pdf_import(self):
         """Download PDF action - only for online modes"""
@@ -2198,10 +2025,10 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.stop_validation_button.configure(state="normal")
 
         def validation_thread():
+            message, kind, refresh = "Validasi gagal!", "error", False
             try:
                 self.app_state = AppState.PROCESSING
 
-                # Create NIK NPWP action
                 page = self.browser_controller.get_page()
                 action = CekNikNpwpAction(
                     tax_type=None,  # Not used for this action
@@ -2210,53 +2037,46 @@ class CoreTaxAutoGUI(ctk.CTk):
                 )
                 self.current_action = action
 
-                # Set progress callback
-                def progress_callback(message, percentage):
-                    self.update_nik_npwp_status(message, "info")
-                    self.add_log(message)
+                def progress_callback(msg, percentage):
+                    self.run_on_ui(lambda: self.update_nik_npwp_status(msg, "info"))
+                    self.add_log(msg)
 
                 action.set_progress_callback(progress_callback)
-
-                # Execute validation
                 success = action.execute()
 
                 if self.stop_process_requested:
                     self.app_state = AppState.IDLE
-                    self.update_nik_npwp_status(
-                        "Proses dihentikan oleh user", "warning"
-                    )
-                    self.add_log("Proses dihentikan oleh user")
+                    message, kind = "Proses dihentikan oleh user", "warning"
                 elif success:
                     self.app_state = AppState.COMPLETED
-                    self.update_nik_npwp_status(
-                        "Validasi selesai! Refresh tabel untuk melihat hasil.",
-                        "success",
-                    )
-                    self.add_log("Validasi selesai! Refresh tabel untuk melihat hasil.")
-                    # Refresh table to show validation results
-                    self.refresh_nik_npwp_table()
+                    message, kind, refresh = "Validasi selesai!", "success", True
                 else:
                     self.app_state = AppState.ERROR
-                    self.update_nik_npwp_status("Validasi gagal!", "error")
-                    self.add_log("Validasi gagal!")
 
             except Exception as e:
                 log.error(f"Error in validation process: {e}")
-                self.update_nik_npwp_status(f"ERROR: {str(e)}", "error")
-                self.add_log(f"ERROR: {str(e)}")
+                message, kind = f"ERROR: {str(e)}", "error"
                 self.app_state = AppState.ERROR
 
             finally:
-                self.process_running = False
-                self.current_action = None
+                def finish():
+                    if refresh:
+                        self.refresh_nik_npwp_table()
+                    self._finish_validation(message, kind)
 
-                # Re-enable buttons
-                self.start_validation_button.configure(state="normal")
-                self.launch_button_nik.configure(state="normal")
-                self.stop_validation_button.configure(state="disabled")
+                self.run_on_ui(finish)
 
         thread = threading.Thread(target=validation_thread, daemon=True)
         thread.start()
+
+    def _finish_validation(self, message: str, kind: str) -> None:
+        """Reset the NIK tab after validation ends. UI thread only."""
+        self.process_running = False
+        self.current_action = None
+        self.update_nik_npwp_status(message, kind)
+        self.add_log(message)
+        self.stop_validation_button.configure(state="disabled")
+        self._set_browser_state(self.browser_status.state)
 
     def stop_nik_npwp_validation(self):
         """Stop the NIK NPWP validation process"""
