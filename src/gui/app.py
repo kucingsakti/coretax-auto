@@ -161,6 +161,9 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.create_xml_parser_tab()
         self.create_settings_tab()
 
+        # Start every tab from one consistent browser state
+        self._set_browser_state("idle")
+
     def _section_label(self, parent, text: str) -> ctk.CTkLabel:
         label = ctk.CTkLabel(parent, text=text, font=ctk.CTkFont(size=14, weight="bold"))
         label.pack(anchor="w", padx=20, pady=(14, 6))
@@ -657,7 +660,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             return
 
         self.add_log(f"Memulai parsing XML...\nExcel: {excel_path}\nXML: {xml_path}")
-        self.parse_btn.configure(state="disabled", text="Processing...")
+        self.parse_btn.configure(state="disabled", text="Memproses…")
 
         # Run in thread to not freeze UI
         threading.Thread(
@@ -678,7 +681,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         finally:
             self.after(
                 0,
-                lambda: self.parse_btn.configure(state="normal", text="🔍 Parse Data"),
+                lambda: self.parse_btn.configure(state="normal", text="🔍 Proses XML"),
             )
 
     def _update_xml_ui(self, results):
@@ -1097,7 +1100,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.process_running = True
         self.stop_process_requested = False
 
-        self.start_import_btn.configure(state="disabled")
+        self._set_start_enabled(self.start_import_btn, False)
         self.launch_import_btn.configure(state="disabled")
         self.stop_import_btn.configure(state="normal")
 
@@ -1168,7 +1171,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.process_running = True
         self.stop_process_requested = False
 
-        self.start_import_btn.configure(state="disabled")
+        self._set_start_enabled(self.start_import_btn, False)
         self.stop_import_btn.configure(state="normal")
 
         def process_thread():
@@ -1425,7 +1428,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             if version_main is not None:
                 self.browser_version_main_entry.insert(0, str(version_main))
 
-            self.add_log("Settings UI loaded with account data")
+            self.add_log("Pengaturan akun dimuat")
         except Exception as e:
             log.error(f"Error loading settings UI: {e}")
 
@@ -1990,7 +1993,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.stop_process_requested = False
 
         # Disable buttons during validation, enable stop button
-        self.start_validation_button.configure(state="disabled")
+        self._set_start_enabled(self.start_validation_button, False)
         self.launch_button_nik.configure(state="disabled")
         self.stop_validation_button.configure(state="normal")
 
@@ -2159,13 +2162,13 @@ class CoreTaxAutoGUI(ctk.CTk):
                 state="disabled" if state == "launching" else "normal",
                 fg_color=COLOR_GREEN, hover_color=COLOR_GREEN_HOVER,
             )
-        start_state = "normal" if state == "ready" else "disabled"
+        ready = state == "ready"
 
         self.launch_button.configure(**launch)
         self.launch_button_nik.configure(**launch)
-        self.start_validation_button.configure(state=start_state)
+        self._set_start_enabled(self.start_validation_button, ready)
         if not self.process_running:
-            self.start_button.configure(state=start_state)
+            self._set_start_enabled(self.start_button, ready)
 
         if hasattr(self, "launch_import_btn"):
             offline = self.import_mode_var.get() == "offline"
@@ -2173,7 +2176,16 @@ class CoreTaxAutoGUI(ctk.CTk):
             if offline:
                 # Offline rename needs no browser
                 self.launch_import_btn.configure(state="disabled")
-            self.start_import_btn.configure(state="normal" if offline else start_state)
+            self._set_start_enabled(self.start_import_btn, offline or ready)
+
+    @staticmethod
+    def _set_start_enabled(button, enabled: bool) -> None:
+        """Enable a start button; a disabled one is drawn grey so it does not look clickable."""
+        button.configure(
+            state="normal" if enabled else "disabled",
+            fg_color=COLOR_BLUE if enabled else "gray30",
+            hover_color=COLOR_BLUE_HOVER if enabled else "gray30",
+        )
 
     def toggle_process(self):
         """Toggle process start/stop"""
@@ -2251,12 +2263,8 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.current_action = None
         if message:
             self.add_log(message)
-        self.start_button.configure(
-            text="Mulai Proses",
-            fg_color=COLOR_BLUE,
-            hover_color=COLOR_BLUE_HOVER,
-            state="normal" if self.browser_running else "disabled",
-        )
+        self.start_button.configure(text="Mulai Proses")
+        self._set_start_enabled(self.start_button, self.browser_running)
 
     def stop_process(self):
         """Stop current process"""
@@ -2403,7 +2411,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         # Allow check even without update path configured (will show current version)
         if not silent:
-            self.update_btn.configure(state="disabled", text="⏳ Checking...")
+            self.update_btn.configure(state="disabled", text="⏳ Memeriksa…")
 
         if update_path:
             self.add_log(f"Checking for updates in: {update_path}")
@@ -2426,7 +2434,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                         self.after(
                             0,
                             lambda: self.update_btn.configure(
-                                text="Update Available!",
+                                text="Pembaruan Tersedia!",
                                 fg_color="#F39C12",
                                 hover_color="#E67E22",
                             ),
@@ -2451,7 +2459,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     self.after(
                         0,
                         lambda: self.update_btn.configure(
-                            state="normal", text="🔄 Check Update"
+                            state="normal", text="🔄 Cek Pembaruan"
                         ),
                     )
             except Exception as e:
@@ -2468,7 +2476,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     self.after(
                         0,
                         lambda: self.update_btn.configure(
-                            state="normal", text="🔄 Check Update"
+                            state="normal", text="🔄 Cek Pembaruan"
                         ),
                     )
                 else:
@@ -2485,18 +2493,18 @@ class CoreTaxAutoGUI(ctk.CTk):
         if messagebox.askyesno("Update Available", msg):
             self.start_update_process(updater, file_path)
         else:
-            self.update_btn.configure(state="normal", text="🔄 Check Update")
+            self.update_btn.configure(state="normal", text="🔄 Cek Pembaruan")
 
     def start_update_process(self, updater, file_path):
         """
         Starts the download and update process with progress visualization.
         """
         self.add_log("Starting update process...")
-        self.update_btn.configure(state="disabled", text="⬇ Downloading...")
+        self.update_btn.configure(state="disabled", text="⬇ Mengunduh…")
 
         # Repurpose the progress bar
         self.progress_bar.set(0)
-        self.progress_label.configure(text="Downloading update...")
+        self.progress_label.configure(text="Mengunduh pembaruan...")
 
         def update_thread():
             try:
@@ -2508,7 +2516,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     self.after(
                         0,
                         lambda: self.progress_label.configure(
-                            text=f"Downloading update: {int(percentage * 100)}%"
+                            text=f"Mengunduh pembaruan: {int(percentage * 100)}%"
                         ),
                     )
 
@@ -2523,7 +2531,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 self.after(0, lambda: self.add_log("Download complete. Installing..."))
                 self.after(
                     0,
-                    lambda: self.progress_label.configure(text="Installing update..."),
+                    lambda: self.progress_label.configure(text="Memasang pembaruan..."),
                 )
 
                 # Perform update (installer script restarts the app)
@@ -2547,11 +2555,11 @@ class CoreTaxAutoGUI(ctk.CTk):
                 self.after(
                     0,
                     lambda: self.update_btn.configure(
-                        state="normal", text="🔄 Check Update"
+                        state="normal", text="🔄 Cek Pembaruan"
                     ),
                 )
                 self.after(
-                    0, lambda: self.progress_label.configure(text="Update failed.")
+                    0, lambda: self.progress_label.configure(text="Pembaruan gagal.")
                 )
                 self.after(0, lambda: self.progress_bar.set(0))
 

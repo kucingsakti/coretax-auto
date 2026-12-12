@@ -135,6 +135,8 @@ def style_treeviews() -> None:
         rowheight=26,
     )
     style.map("Treeview", background=[("selected", COLOR_BLUE)], foreground=[("selected", "white")])
+    # Drop clam's light field border around the rows
+    style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.configure(
         "Treeview.Heading",
         background="#3a3f47",

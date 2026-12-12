@@ -261,3 +261,16 @@ def test_xml_parse_visible(gui_app, fully_visible):
     texts = " | ".join(_texts(gui_app.tabview.tab("XML Parser")))
     for english in ("Input Files", "Parse Data", "Copy Table", "Export Excel"):
         assert english not in texts, english
+
+
+def test_disabled_start_buttons_look_disabled(gui_app):
+    try:
+        gui_app._set_browser_state("idle")
+        for button in start_buttons(gui_app):
+            assert button.cget("state") == "disabled"
+            assert button.cget("fg_color") == "gray30"
+        gui_app._set_browser_state("ready")
+        for button in start_buttons(gui_app):
+            assert button.cget("fg_color") != "gray30"
+    finally:
+        gui_app._set_browser_state("idle")
