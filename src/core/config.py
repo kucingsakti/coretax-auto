@@ -155,7 +155,9 @@ class Config:
                 "accounts": [
                     {"name": "Default", "username": "", "password": ""}
                 ],
-                "selected_account": "Default"
+                "selected_account": "Default",
+                # Click 'Masuk' automatically once the login page's ALTCHA check passes
+                "auto_submit_login": False,
             }
         }
         log.info("Loaded default configuration")

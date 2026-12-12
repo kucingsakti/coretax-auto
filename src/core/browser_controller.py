@@ -37,6 +37,39 @@ class BrowserController:
     # Class-level flag to prevent recursive launches
     _chromedriver_check_in_progress = False
 
+    IMPLICIT_WAIT_SECONDS = 10
+
+    # CoreTax login page (identityproviderportal/Account/Login), checked 2026-12:
+    # input#userid[name=Username], input#password[name=Password], button#loginButton,
+    # plus an ALTCHA proof-of-work widget that the page solves by itself and that
+    # writes its token into input[name=altcha]. The server rejects the form
+    # without that token. Older pages used id="Username", which is kept as a fallback.
+    LOGIN_USERNAME_SELECTORS = (
+        "#userid",
+        "input[name='Username']",
+        "#Username",
+        "input[autocomplete='username']",
+    )
+    LOGIN_PASSWORD_SELECTORS = (
+        "#password",
+        "input[name='Password']",
+        "#loginForm input[type='password']",
+    )
+    LOGIN_SUBMIT_SELECTORS = (
+        "#loginButton",
+        "#loginForm button[type='submit']",
+    )
+    # Returns 'absent' (no captcha on the page), 'verified' (token present) or 'pending'.
+    ALTCHA_STATE_SCRIPT = """
+        var widget = document.querySelector('altcha-widget');
+        var token = document.querySelector("input[name='altcha']");
+        if (!widget && !token) { return 'absent'; }
+        return (token && token.value) ? 'verified' : 'pending';
+    """
+    LOGIN_FIELD_TIMEOUT = 10.0
+    ALTCHA_TIMEOUT = 30.0
+    LOGIN_POLL_INTERVAL = 0.5
+
     def __init__(self):
         """Initialize browser controller"""
         self.driver: Optional[webdriver.Chrome] = None
@@ -93,7 +126,7 @@ class BrowserController:
             # Set timeouts
             timeout = config.get("browser.timeout", 30000) / 1000  # Convert to seconds
             self.driver.set_page_load_timeout(timeout)
-            self.driver.implicitly_wait(10)
+            self.driver.implicitly_wait(self.IMPLICIT_WAIT_SECONDS)
 
             # Maximize window
             self.driver.maximize_window()
@@ -338,37 +371,102 @@ class BrowserController:
             log.info(f"Current URL: {current_url}")
 
             # If we're on login page and credentials are provided, auto-fill
-            if coretax_login_url and coretax_login_url in current_url:
-                if username and password:
-                    log.info("Login page detected, auto-filling credentials...")
-
-                    # Wait for login form
-                    username_selector = "Username"
-                    password_selector = "password"
-
-                    # Wait for username field
-                    if self.wait_for_element(username_selector, by=By.ID, timeout=10):
-                        log.info("Filling username...")
-                        self.fill(username_selector, username, by=By.ID)
-
-                        # Fill password
-                        log.info("Filling password...")
-                        self.fill(password_selector, password, by=By.ID)
-
-                        log.info("Credentials filled successfully.")
-
-                else:
-                    log.info("Login page detected but credentials not configured")
-                    return True
-            else:
+            if not (coretax_login_url and coretax_login_url in current_url):
                 log.info("Not on login page, manual login may be required")
                 return True
 
-            return True
+            if not (username and password):
+                log.info("Login page detected but credentials not configured")
+                return True
+
+            log.info("Login page detected, auto-filling credentials...")
+            return self._fill_login_form(
+                username,
+                password,
+                auto_submit=bool(config.get("coretax.auto_submit_login", False)),
+            )
 
         except Exception as e:
             log.error(f"Error in auto_login: {e}")
             return False
+
+    def _fill_login_form(self, username: str, password: str, auto_submit: bool) -> bool:
+        """Fill the CoreTax login form and optionally submit it once ALTCHA is verified.
+
+        Returns False only when the form fields cannot be found or filled.
+        """
+        username_el = self._find_first(self.LOGIN_USERNAME_SELECTORS, self.LOGIN_FIELD_TIMEOUT)
+        if username_el is None:
+            log.error("Kolom ID Pengguna tidak ditemukan di halaman login CoreTax")
+            return False
+        password_el = self._find_first(self.LOGIN_PASSWORD_SELECTORS, self.LOGIN_FIELD_TIMEOUT)
+        if password_el is None:
+            log.error("Kolom Kata Sandi tidak ditemukan di halaman login CoreTax")
+            return False
+
+        log.info("Filling username...")
+        self._type_into(username_el, username)
+        log.info("Filling password...")
+        self._type_into(password_el, password)
+        log.info("Credentials filled successfully.")
+
+        if not auto_submit:
+            log.info("Silakan klik 'Masuk' untuk melanjutkan login")
+            return True
+
+        if not self._wait_for_altcha(self.ALTCHA_TIMEOUT):
+            log.warning(
+                "Verifikasi ALTCHA belum selesai; centang 'Saya bukan robot' lalu klik 'Masuk' secara manual"
+            )
+            return True
+
+        submit_el = self._find_first(self.LOGIN_SUBMIT_SELECTORS, self.LOGIN_FIELD_TIMEOUT)
+        if submit_el is None:
+            log.warning("Tombol 'Masuk' tidak ditemukan; klik 'Masuk' secara manual")
+            return True
+
+        log.info("Submitting login form...")
+        submit_el.click()
+        return True
+
+    def _find_first(self, selectors, timeout: float):
+        """Return the first element matching any CSS selector, polling until timeout.
+
+        The implicit wait is switched off while polling so that each missing
+        selector does not block for IMPLICIT_WAIT_SECONDS.
+        """
+        self.driver.implicitly_wait(0)
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                for selector in selectors:
+                    elements = self.driver.find_elements(By.CSS_SELECTOR, selector)
+                    if elements:
+                        return elements[0]
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(self.LOGIN_POLL_INTERVAL)
+        finally:
+            self.driver.implicitly_wait(self.IMPLICIT_WAIT_SECONDS)
+
+    @staticmethod
+    def _type_into(element, value: str) -> None:
+        element.clear()
+        element.send_keys(value)
+
+    def _wait_for_altcha(self, timeout: float) -> bool:
+        """Wait for the page's ALTCHA widget to finish verifying.
+
+        Returns True when the token is present or the page has no ALTCHA widget.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            state = self.driver.execute_script(self.ALTCHA_STATE_SCRIPT)
+            if state in ("verified", "absent"):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(self.LOGIN_POLL_INTERVAL)
 
     def wait_for_element(
         self, selector: str, by: By = By.CSS_SELECTOR, timeout: int = 30
