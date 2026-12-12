@@ -16,6 +16,11 @@ from selenium.webdriver.common.keys import Keys
 from src.actions.base_action import BaseAction
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
+from src.utils.download_watch import (
+    list_completed_files,
+    wait_for_new_file,
+    wait_for_partials_to_settle,
+)
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
 
@@ -33,6 +38,11 @@ class DownloadPDFAction(BaseAction):
         self.total_downloaded = 0
         self.pdf_dir = get_app_dir() / "data" / "pdf"
         self.pdf_dir.mkdir(parents=True, exist_ok=True)
+        # Seconds to wait for one row's PDF after clicking its download button
+        self.row_download_timeout = 30
+        # PDFs already accounted for; a file outside this set that shows up before
+        # a click came from an earlier row that timed out (an "orphan").
+        self._seen_files = None
 
     def execute(self) -> bool:
         """
@@ -60,17 +70,18 @@ class DownloadPDFAction(BaseAction):
             return False
 
     def _execute_manual(self) -> bool:
-        """Execute manual download mode"""
+        """Execute manual download mode: rename each PDF the user downloads by clicking."""
         try:
-            # Navigate and Apply Filters (Shared logic)
             if not self._navigate_and_filter():
                 return False
 
             self.update_progress("Mode Manual: Silakan klik tombol download di browser...", 30)
             log.info("Starting manual download monitoring...")
 
-            # Inject click listener script
+            # The page queues every download click (window._clickQueue); several
+            # clicks between two polls are all kept, in click order.
             self._inject_click_listener()
+            known_files = list_completed_files(self.pdf_dir, ".pdf")
 
             while True:
                 if self.is_stop_requested():
@@ -78,50 +89,45 @@ class DownloadPDFAction(BaseAction):
                     self.update_progress("Proses dihentikan oleh user", 0)
                     return False
 
-                # Check for detected click
-                click_data = self.driver.execute_script("return window._lastMethodClickData;")
-                
-                if click_data:
-                    # Clear the data immediately
-                    self.driver.execute_script("window._lastMethodClickData = null;")
-                    
-                    referensi = click_data.get('referensi', 'unknown')
-                    tanggal = click_data.get('tanggal', 'unknown')
-                    
+                current_files = list_completed_files(self.pdf_dir, ".pdf")
+                clicks = self.driver.execute_script(
+                    "return window._clickQueue ? window._clickQueue.splice(0) : [];"
+                ) or []
+
+                if not clicks:
+                    # Files that appeared without a click are never attributed later
+                    known_files = current_files
+
+                for click_data in clicks:
+                    if self.is_stop_requested():
+                        break
+                    referensi = click_data.get("referensi", "unknown")
+                    tanggal = click_data.get("tanggal", "unknown")
                     log.info(f"Detected click for Referensi: {referensi}, Tanggal: {tanggal}")
                     self.update_progress(f"Mendeteksi klik: {referensi}...", 50)
 
-                    # Wait for the file
-                    # We need to know the initial count BEFORE the click, but we only catch it after.
-                    # Best effort: check for NEWEST file in the directory that appeared recently.
-                    # Since we can't capture initial count exactly before click, we rely on "wait for change".
-                    # However, since the user already clicked, the file might already be downloading or done.
-                    
-                    # Better approach: The polling loop is fast. We monitor the directory continuously?
-                    # Or simpler: Just wait for A NEW file to appear/stabilize now.
-                    
-                    downloaded_file = self.wait_for_new_file_manual(timeout=30)
-                    
+                    downloaded_file = wait_for_new_file(
+                        self.pdf_dir, ".pdf", known_files, 30, self.is_stop_requested
+                    )
                     if downloaded_file:
-                        # Extract data from click listener
-                        nama_lawan_transaksi = click_data.get('nama_lawan_transaksi', 'unknown')
-                        nomor_faktur_pajak = click_data.get('nomor_faktur_pajak', 'unknown')
-                        
-                        self._rename_file(downloaded_file, referensi, tanggal, nama_lawan_transaksi, nomor_faktur_pajak)
+                        renamed = self._rename_file(
+                            downloaded_file,
+                            referensi,
+                            tanggal,
+                            click_data.get("nama_lawan_transaksi", "unknown"),
+                            click_data.get("nomor_faktur_pajak", "unknown"),
+                        )
+                        known_files = known_files | {downloaded_file, renamed}
                         self.total_downloaded += 1
-                        self.update_progress(f"Berhasil download: {referensi} (Total: {self.total_downloaded})", 80)
-                        
-                        # Re-inject listener in case page navigation happened or DOM update
-                        # But wait, we need to be careful not to double-inject or lose listeners.
-                        # The JS ensures listener is attached to "document" or specific elements.
-                        # If we use event delegation on 'table', subsequent clicks work fine.
-                        # BUT if table is replaced (pagination), we need to re-attach.
-                        # We can just re-run injection periodically or after every click.
-                        self._inject_click_listener()
-                    else:
-                        self.update_progress("Timeout menunggu file, silakan coba lagi", 50)
+                        self.update_progress(
+                            f"Berhasil download: {referensi} (Total: {self.total_downloaded})", 80
+                        )
+                    elif not self.is_stop_requested():
+                        self.update_progress(
+                            f"Timeout menunggu file untuk {referensi}, silakan coba lagi", 50
+                        )
 
-                # Periodically re-inject listener (every 2 seconds) to handle pagination/DOM changes
+                # Re-inject periodically: pagination replaces the page's DOM state
                 if int(time.time()) % 2 == 0:
                     self._inject_click_listener()
 
@@ -244,6 +250,8 @@ class DownloadPDFAction(BaseAction):
                 time.sleep(5)  # Wait for load
             except Exception as e:
                 log.error(f"Failed navigation to Dashboard: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman Dashboard", 0)
+                return False
                 
             # 2. Navigation Step 2: Target Page (Output Tax or Input Tax)
             try:
@@ -276,6 +284,8 @@ class DownloadPDFAction(BaseAction):
                 time.sleep(5)  # Wait for load
             except Exception as e:
                 log.error(f"Failed navigation to Target Page: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman target", 0)
+                return False
 
             # 3. Wait 3 seconds
             time.sleep(3)
@@ -319,18 +329,23 @@ class DownloadPDFAction(BaseAction):
                         period_input.send_keys(Keys.ENTER)
                         log.info(f"Applied month filter: {self.masa_pajak_bulan}")
 
-                    # Refresh
+                except Exception as e:
+                    log.error(f"Failed to apply filters: {e}")
+                    self.update_progress(
+                        "ERROR: Gagal menerapkan filter masa pajak, proses dihentikan", 0
+                    )
+                    return False
+
+                try:
                     refresh_btn = self.driver.find_element(
                         By.CSS_SELECTOR, 'button[icon="pi pi-refresh"]'
                     )
                     refresh_btn.click()
-                    
-                    self.update_progress("Menunggu data setelah filter...", 25)
-                    time.sleep(5)
-
                 except Exception as e:
-                    log.error(f"Failed to apply filters: {e}")
-                    self.update_progress("Gagal menerapkan filter, mencoba lanjut...", 25)
+                    log.warning(f"Failed to click refresh: {e}")
+
+                self.update_progress("Menunggu data setelah filter...", 25)
+                time.sleep(5)
             
             return True
         except Exception as e:
@@ -366,13 +381,13 @@ class DownloadPDFAction(BaseAction):
                         var namaVal = namaIdx !== -1 && cells[namaIdx] ? cells[namaIdx].textContent.trim() : 'unknown';
                         var nomerFakturVal = nomerFakturIdx !== -1 && cells[nomerFakturIdx] ? cells[nomerFakturIdx].textContent.trim() : 'unknown';
                         
-                        window._lastMethodClickData = {{
+                        (window._clickQueue = window._clickQueue || []).push({{
                             referensi: referensi,
                             tanggal: tanggal,
                             nama_lawan_transaksi: namaVal,
                             nomor_faktur_pajak: nomerFakturVal,
                             timestamp: Date.now()
-                        }};
+                        }});
                     }}
                 }}
             }}, true); // Use capture to ensure we catch it
@@ -383,44 +398,6 @@ class DownloadPDFAction(BaseAction):
             self.driver.execute_script(script)
         except Exception as e:
             log.warning(f"Failed to inject click listener: {e}")
-
-    def wait_for_new_file_manual(self, timeout=30):
-        """Wait for a NEW pdf file to appear"""
-        try:
-            start_time = time.time()
-            initial_files = {f: f.stat().st_mtime for f in self.pdf_dir.glob("*.pdf")}
-            
-            while time.time() - start_time < timeout:
-                current_files = list(self.pdf_dir.glob("*.pdf"))
-                
-                # Check for any file that wasn't there before or has newer mtime
-                newest_file = None
-                
-                for f in current_files:
-                    if f not in initial_files or f.stat().st_mtime > initial_files.get(f, 0):
-                        # Ensure it's not a temp file
-                        if not f.name.endswith((".crdownload", ".tmp", ".part")):
-                            return f
-                
-                # Also check temp files to ensure we are actually downloading
-                temp_files = (
-                    list(self.pdf_dir.glob("*.crdownload"))
-                    + list(self.pdf_dir.glob("*.tmp"))
-                    + list(self.pdf_dir.glob("*.part"))
-                )
-                
-                if temp_files:
-                    # Download in progress, keep waiting
-                    pass
-                
-                if self.is_stop_requested():
-                    return None
-                    
-                time.sleep(0.5)
-            return None
-        except Exception as e:
-            log.error(f"Error waiting for new file: {e}")
-            return None
 
     def _rename_file(self, file_path: Path, referensi: str, tanggal: str, nama_lawan_transaksi: str = None, nomor_faktur_pajak: str = None):
         """Rename file with standard convention: pk-{referensi}-{tanggal}-{nama}-{nomor_faktur}.pdf"""
@@ -482,8 +459,10 @@ class DownloadPDFAction(BaseAction):
                 
             file_path.rename(new_filepath)
             log.info(f"Renamed {file_path.name} to {new_filename}")
+            return new_filepath
         except Exception as e:
             log.error(f"Error renaming file: {e}")
+            return file_path
 
     def process_table_rows(self, page_number):
         """
@@ -664,8 +643,8 @@ class DownloadPDFAction(BaseAction):
                 nama_lawan_transaksi = item_data.get('nama_lawan_transaksi', 'unknown')
                 nomor_faktur_pajak = item_data.get('nomor_faktur_pajak', 'unknown')
 
-                # Capture initial count before clicking
-                initial_count = len([f for f in self.pdf_dir.glob("*.pdf") if f.is_file()])
+                # Snapshot before clicking: only a file outside it belongs to this row
+                before = self._snapshot_before_click()
 
                 # Click button
                 try:
@@ -675,15 +654,25 @@ class DownloadPDFAction(BaseAction):
                         "arguments[0].click();", download_button
                     )
 
-                # Wait for download to complete
-                downloaded_file = self.wait_for_download_complete(initial_count)
+                downloaded_file = wait_for_new_file(
+                    self.pdf_dir,
+                    ".pdf",
+                    before,
+                    self.row_download_timeout,
+                    self.is_stop_requested,
+                )
 
                 if downloaded_file:
-                    self._rename_file(downloaded_file, referensi, tanggal, nama_lawan_transaksi, nomor_faktur_pajak)
+                    renamed = self._rename_file(
+                        downloaded_file, referensi, tanggal, nama_lawan_transaksi, nomor_faktur_pajak
+                    )
+                    self._seen_files.update({downloaded_file, renamed})
                     return True, True
-                else:
-                    log.error(f"Download failed for row {row_index + 1}")
+                if self.is_stop_requested():
+                    self.update_progress("Proses dihentikan oleh user", 0)
                     return False, True
+                log.error(f"Download failed for row {row_index + 1}")
+                return False, True
 
             except StaleElementReferenceException:
                 if attempt < max_retries - 1:
@@ -712,7 +701,7 @@ class DownloadPDFAction(BaseAction):
                 'button[title*="Download"]',
                 'button[title*="Unduh"]',
                 'button[aria-label*="Download"]',
-                'a[href*".pdf"]',
+                'a[href*=".pdf"]',
             ]
 
             for selector in fallback_selectors:
@@ -726,40 +715,21 @@ class DownloadPDFAction(BaseAction):
             log.error(f"Error finding download button in row: {e}")
             return None
 
-    def wait_for_download_complete(self, initial_count, timeout=30):
-        """Wait for a single download to complete and return the file Path"""
-        try:
-            start_time = time.time()
-            while time.time() - start_time < timeout:
-                current_files = [f for f in self.pdf_dir.glob("*.pdf") if f.is_file()]
-                current_count = len(current_files)
+    def _snapshot_before_click(self):
+        """Completed PDFs right before a row's click.
 
-                if current_count > initial_count:
-                    newest_file = max(current_files, key=lambda f: f.stat().st_mtime)
-                    
-                    temp_files = (
-                        list(self.pdf_dir.glob("*.crdownload"))
-                        + list(self.pdf_dir.glob("*.tmp"))
-                        + list(self.pdf_dir.glob("*.part"))
-                    )
-                    
-                    if not temp_files:
-                        log.info(f"Download completed: {newest_file.name}")
-                        return newest_file
-                    
-                    if not newest_file.name.endswith((".crdownload", ".tmp", ".part")):
-                         time.sleep(0.5)
-                         return newest_file
-
-                if self.is_stop_requested():
-                    return None
-
-                time.sleep(0.5)
-            log.warning(f"Download timeout after {timeout} seconds")
-            return None
-        except Exception as e:
-            log.error(f"Error waiting for download completion: {e}")
-            return None
+        Waits for running downloads to finish first. A PDF that is new since the
+        last row is an orphan from a row that timed out: it is logged once and
+        stays in the snapshot, so it is never renamed as the next row's file.
+        """
+        wait_for_partials_to_settle(self.pdf_dir, 15, self.is_stop_requested)
+        before = list_completed_files(self.pdf_dir, ".pdf")
+        if self._seen_files is None:
+            self._seen_files = set(before)
+        for orphan in sorted(before - self._seen_files):
+            log.warning(f"File yatim (download terlambat): {orphan.name}")
+        self._seen_files |= before
+        return before
 
     def wait_for_downloads_complete(self, timeout=60):
         """Wait for all ongoing downloads to complete"""

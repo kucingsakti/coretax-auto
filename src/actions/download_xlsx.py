@@ -12,6 +12,11 @@ from selenium.webdriver.common.keys import Keys
 from src.actions.base_action import BaseAction
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
+from src.utils.download_watch import (
+    list_completed_files,
+    wait_for_new_file,
+    wait_for_partials_to_settle,
+)
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
 
@@ -116,14 +121,9 @@ class DownloadXLSXAction(BaseAction):
                         return False
                     break  # Assume end of data if table gone? Or error.
 
-                # 1. Capture initial file state
-                initial_count = len(
-                    [
-                        f
-                        for f in self.xlsx_dir.glob("*.xlsx")
-                        if not f.name.startswith("~$")
-                    ]
-                )
+                # 1. Snapshot completed files (after running downloads settle)
+                wait_for_partials_to_settle(self.xlsx_dir, 15, self.is_stop_requested)
+                before = list_completed_files(self.xlsx_dir, ".xlsx")
 
                 # 2. Find and Click Export Button
                 # The button has icon="pi pi-file-excel"
@@ -144,10 +144,19 @@ class DownloadXLSXAction(BaseAction):
                     # Try JS click
                     self.driver.execute_script("arguments[0].click();", export_btn)
 
-                # 3. Wait for new file
-                new_file = self._wait_for_new_file(initial_count)
+                # 3. Wait for a file that was not there before the click
+                new_file = wait_for_new_file(
+                    self.xlsx_dir, ".xlsx", before, 60, self.is_stop_requested
+                )
                 if not new_file:
+                    if self.is_stop_requested():
+                        log.info("Stop requested")
+                        self.update_progress("Proses dihentikan oleh user", 0)
+                        return False
                     log.error(f"Timeout waiting for download on page {page_number}")
+                    self.update_progress(
+                        f"ERROR: File Excel halaman {page_number} tidak terunduh", 0
+                    )
                     return False
 
                 # 4. Rename file
@@ -253,6 +262,8 @@ class DownloadXLSXAction(BaseAction):
                 time.sleep(5)
             except Exception as e:
                 log.error(f"Failed navigation to Dashboard: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman Dashboard", 0)
+                return False
 
             # 2. Navigation Step 2: Target Page
             try:
@@ -278,6 +289,8 @@ class DownloadXLSXAction(BaseAction):
                 time.sleep(5)
             except Exception as e:
                 log.error(f"Failed navigation to Target Page: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman target", 0)
+                return False
 
             time.sleep(3)
 
@@ -320,8 +333,9 @@ class DownloadXLSXAction(BaseAction):
                 except Exception as e:
                     log.error(f"Failed to apply filters: {e}")
                     self.update_progress(
-                        "Gagal menerapkan filter, mencoba lanjut...", 25
+                        "ERROR: Gagal menerapkan filter masa pajak, proses dihentikan", 0
                     )
+                    return False
 
             # 5. Always Refresh to load data
             self.update_progress("Merefresh data...", 25)
@@ -367,27 +381,6 @@ class DownloadXLSXAction(BaseAction):
                         return btn
             except:
                 continue
-        return None
-
-    def _wait_for_new_file(self, initial_count, timeout=60):
-        """Wait for new file to appear in download directory"""
-        start = time.time()
-        while time.time() - start < timeout:
-            current = [
-                f for f in self.xlsx_dir.glob("*.xlsx") if not f.name.startswith("~$")
-            ]
-            if len(current) > initial_count:
-                # Get the newest file
-                file = max(current, key=lambda f: f.stat().st_mtime)
-
-                # Check temp files
-                temps = list(self.xlsx_dir.glob("*.crdownload")) + list(
-                    self.xlsx_dir.glob("*.tmp")
-                )
-                if not temps:
-                    return file
-
-            time.sleep(1)
         return None
 
     def _rename_downloaded_file(self, original_path: Path) -> Path:
