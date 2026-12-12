@@ -37,10 +37,12 @@ def _no_chromedriver_download(monkeypatch):
     monkeypatch.setattr(bc_module, "ensure_driver", lambda major: None)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def gui_app():
     """The main window at its minimum size (900x600), using the example config.
 
+    One window for the whole run: Tk on Windows intermittently fails to create a
+    second interpreter in the same process ("Can't find a usable tk.tcl").
     Skipped when there is no display. The real settings.yaml is reloaded afterwards.
     """
     import tkinter as tk

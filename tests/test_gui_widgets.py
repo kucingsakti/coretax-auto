@@ -1,6 +1,4 @@
 """Shared GUI widgets: browser status, collapsible log, action labels."""
-import tkinter as tk
-
 import pytest
 
 from src.models.enums import ActionType
@@ -18,15 +16,12 @@ from src.gui.widgets import (  # noqa: E402
 EXTRACT_ACTIONS = set(ActionType) - {ActionType.CEK_NIK_NPWP, ActionType.CEK_IMPORT_CORETAX}
 
 
-@pytest.fixture(scope="module")
-def root():
-    try:
-        r = ctk.CTk()
-    except tk.TclError as e:
-        pytest.skip(f"no display: {e}")
-    r.geometry("600x400")
-    yield r
-    r.destroy()
+@pytest.fixture
+def root(gui_app):
+    """A throwaway frame inside the shared app window."""
+    frame = ctk.CTkFrame(gui_app)
+    yield frame
+    frame.destroy()
 
 
 def test_action_groups_cover_all_actions():
@@ -65,6 +60,7 @@ def test_log_preview_truncates_long_line(root):
 
 def test_log_toggle(root):
     log_panel = CollapsibleLog(root)
+    root.place(x=0, y=0, relwidth=1, relheight=1)
     log_panel.pack(fill="both", expand=True)
     root.update()
     assert log_panel.expanded is False
