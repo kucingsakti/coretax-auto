@@ -54,6 +54,7 @@ def controller(monkeypatch):
     bc = BrowserController()
     bc.LOGIN_FIELD_TIMEOUT = 0.05
     bc.ALTCHA_TIMEOUT = 0.05
+    bc.ALTCHA_RENDER_TIMEOUT = 0.05
     bc.LOGIN_POLL_INTERVAL = 0.0
     return bc
 
@@ -218,3 +219,68 @@ def test_restores_implicit_wait_after_field_lookup(controller, monkeypatch):
 
     waits = [c.args[0] for c in controller.driver.implicitly_wait.call_args_list]
     assert waits and waits[0] == 0 and waits[-1] == BrowserController.IMPLICIT_WAIT_SECONDS
+
+
+# --- verification widget that never renders -> reload the login page ---------
+# The page ships an <altcha-widget> tag; its "Saya bukan robot" checkbox is drawn
+# by the widget's script. When that does not happen, the login page is reloaded.
+
+
+def page_with_render_states(render_states, auto_submit_state="pending"):
+    """render_states[i]: what ALTCHA_RENDER_SCRIPT reports after the i-th page load."""
+    page = current_page()
+    driver = make_driver(page, [auto_submit_state])
+    loads = {"n": 0}
+
+    def get(url):
+        loads["n"] += 1
+
+    def run_script(script, *args):
+        if script == BrowserController.ALTCHA_RENDER_SCRIPT:
+            return render_states[min(loads["n"], len(render_states)) - 1]
+        if "readyState" in script:
+            return "complete"
+        return auto_submit_state
+
+    driver.get.side_effect = get
+    driver.execute_script.side_effect = run_script
+    return page, driver, loads
+
+
+def test_reloads_login_page_when_verification_missing(controller, monkeypatch):
+    use_config(monkeypatch)
+    page, controller.driver, loads = page_with_render_states(["missing", "ready"])
+
+    assert controller.auto_login() is True
+
+    assert loads["n"] == 2  # first load + one reload
+    page["#userid"].send_keys.assert_called_once_with("1234567890123456")
+
+
+def test_no_reload_when_verification_shown(controller, monkeypatch):
+    use_config(monkeypatch)
+    _, controller.driver, loads = page_with_render_states(["ready"])
+
+    assert controller.auto_login() is True
+
+    assert loads["n"] == 1
+
+
+def test_no_reload_when_page_has_no_verification(controller, monkeypatch):
+    use_config(monkeypatch)
+    _, controller.driver, loads = page_with_render_states(["absent"])
+
+    assert controller.auto_login() is True
+
+    assert loads["n"] == 1
+
+
+def test_gives_up_after_max_reloads_and_does_not_submit(controller, monkeypatch):
+    use_config(monkeypatch, auto_submit=True)
+    page, controller.driver, loads = page_with_render_states(["missing"])
+
+    assert controller.auto_login() is True
+
+    assert loads["n"] == 1 + BrowserController.LOGIN_RELOAD_ATTEMPTS
+    page["#userid"].send_keys.assert_called_once()
+    page["#loginButton"].click.assert_not_called()

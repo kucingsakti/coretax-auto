@@ -73,6 +73,21 @@ class BrowserController:
     LOGIN_FIELD_TIMEOUT = 10.0
     ALTCHA_TIMEOUT = 60.0
     LOGIN_POLL_INTERVAL = 0.5
+    # The page ships an <altcha-widget> tag whose script draws the "Saya bukan robot"
+    # checkbox. Returns 'absent' (page has no ALTCHA), 'ready' (checkbox drawn or
+    # token already present) or 'missing' (tag present, checkbox not drawn).
+    ALTCHA_RENDER_SCRIPT = """
+        var widget = document.querySelector('altcha-widget');
+        if (!widget) { return 'absent'; }
+        var token = document.querySelector("input[name='altcha']");
+        if (widget.querySelector("input[type='checkbox']") || (token && token.value)) {
+            return 'ready';
+        }
+        return 'missing';
+    """
+    # Seconds to wait for the checkbox before reloading the login page
+    ALTCHA_RENDER_TIMEOUT = 10.0
+    LOGIN_RELOAD_ATTEMPTS = 3
 
     def __init__(self):
         """Initialize browser controller"""
@@ -419,6 +434,8 @@ class BrowserController:
                 log.info("Not on login page, manual login may be required")
                 return True
 
+            self._ensure_verification_shown(current_url)
+
             if not (username and password):
                 log.info("Login page detected but credentials not configured")
                 return True
@@ -433,6 +450,40 @@ class BrowserController:
         except Exception as e:
             log.error(f"Error in auto_login: {e}")
             return False
+
+    def _ensure_verification_shown(self, login_url: str) -> bool:
+        """Reload the login page until the "Saya bukan robot" checkbox is drawn.
+
+        Returns True when the checkbox is shown or the page has no ALTCHA, False
+        after LOGIN_RELOAD_ATTEMPTS reloads without it (the form is still filled).
+        """
+        for attempt in range(1, self.LOGIN_RELOAD_ATTEMPTS + 2):
+            if self._wait_for_altcha_render(self.ALTCHA_RENDER_TIMEOUT) != "missing":
+                return True
+            if attempt > self.LOGIN_RELOAD_ATTEMPTS:
+                break
+            log.warning(
+                "Verifikasi 'Saya bukan robot' tidak muncul, memuat ulang halaman login "
+                f"({attempt}/{self.LOGIN_RELOAD_ATTEMPTS})..."
+            )
+            # navigate() rather than driver.refresh(): refresh has no fallback for the
+            # page-load timeout this page hits.
+            if not self.navigate(login_url):
+                return False
+        log.warning(
+            f"Verifikasi 'Saya bukan robot' tetap tidak muncul setelah {self.LOGIN_RELOAD_ATTEMPTS} "
+            "kali muat ulang; muat ulang halaman login secara manual"
+        )
+        return False
+
+    def _wait_for_altcha_render(self, timeout: float) -> str:
+        """Poll ALTCHA_RENDER_SCRIPT until it is not 'missing' or the timeout passes."""
+        deadline = time.monotonic() + timeout
+        while True:
+            state = self.driver.execute_script(self.ALTCHA_RENDER_SCRIPT)
+            if state != "missing" or time.monotonic() >= deadline:
+                return state
+            time.sleep(self.LOGIN_POLL_INTERVAL)
 
     def _fill_login_form(self, username: str, password: str, auto_submit: bool) -> bool:
         """Fill the CoreTax login form and optionally submit it once ALTCHA is verified.
