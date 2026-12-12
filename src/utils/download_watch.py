@@ -66,13 +66,26 @@ def wait_for_new_file(
         time.sleep(min(poll, remaining))
 
 
-def wait_for_partials_to_settle(directory: Path, timeout: float) -> None:
-    """Wait until no *.crdownload files remain (or timeout)."""
+def wait_for_partials_to_settle(
+    directory: Path,
+    timeout: float,
+    should_stop: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Wait until no *.crdownload files remain.
+
+    Returns True when none remain, False on timeout or when should_stop()
+    becomes true (checked every poll).
+    """
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while True:
+        if should_stop is not None and should_stop():
+            return False
         try:
             if not any(Path(directory).glob("*.crdownload")):
-                return
+                return True
         except OSError:
-            return
-        time.sleep(0.2)
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.2, remaining))

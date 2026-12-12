@@ -83,3 +83,19 @@ def test_wait_for_partials_to_settle_timeout(tmp_path):
     t = time.monotonic()
     wait_for_partials_to_settle(tmp_path, 0.3)
     assert time.monotonic() - t < 2
+
+
+def test_settle_returns_true_when_no_partials(tmp_path):
+    assert wait_for_partials_to_settle(tmp_path, 1) is True
+
+
+def test_settle_returns_false_on_timeout(tmp_path):
+    (tmp_path / "x.pdf.crdownload").write_bytes(b"x")
+    assert wait_for_partials_to_settle(tmp_path, 0.3) is False
+
+
+def test_settle_honours_stop(tmp_path):
+    (tmp_path / "x.pdf.crdownload").write_bytes(b"x")
+    t = time.monotonic()
+    assert wait_for_partials_to_settle(tmp_path, 30, lambda: True) is False
+    assert time.monotonic() - t < 1
