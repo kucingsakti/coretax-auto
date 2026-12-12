@@ -514,7 +514,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         files_frame.pack(fill="x", pady=(0, 10))
 
         files_title = ctk.CTkLabel(
-            files_frame, text="Input Files", font=ctk.CTkFont(size=14, weight="bold")
+            files_frame, text="Berkas Masukan", font=ctk.CTkFont(size=14, weight="bold")
         )
         files_title.pack(anchor="w", padx=20, pady=(15, 10))
 
@@ -522,26 +522,26 @@ class CoreTaxAutoGUI(ctk.CTk):
         excel_frame = ctk.CTkFrame(files_frame, fg_color="transparent")
         excel_frame.pack(fill="x", padx=20, pady=(0, 10))
 
-        ctk.CTkLabel(excel_frame, text="File Excel Error:", width=120, anchor="w").pack(
+        ctk.CTkLabel(excel_frame, text="Excel Error:", width=120, anchor="w").pack(
             side="left"
         )
         self.excel_path_entry = ctk.CTkEntry(excel_frame, width=400)
         self.excel_path_entry.pack(side="left", padx=(0, 10))
         ctk.CTkButton(
-            excel_frame, text="Pilih File...", width=100, command=self.select_excel_file
+            excel_frame, text="Pilih Berkas…", width=110, command=self.select_excel_file
         ).pack(side="left")
 
         # XML File Selection
         xml_frame = ctk.CTkFrame(files_frame, fg_color="transparent")
         xml_frame.pack(fill="x", padx=20, pady=(0, 15))
 
-        ctk.CTkLabel(xml_frame, text="File XML CoreTax:", width=120, anchor="w").pack(
+        ctk.CTkLabel(xml_frame, text="XML CoreTax:", width=120, anchor="w").pack(
             side="left"
         )
         self.xml_path_entry = ctk.CTkEntry(xml_frame, width=400)
         self.xml_path_entry.pack(side="left", padx=(0, 10))
         ctk.CTkButton(
-            xml_frame, text="Pilih File...", width=100, command=self.select_xml_file
+            xml_frame, text="Pilih Berkas…", width=110, command=self.select_xml_file
         ).pack(side="left")
 
         # --- Action Section ---
@@ -550,7 +550,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         self.parse_btn = ctk.CTkButton(
             action_frame,
-            text="🔍 Parse Data",
+            text="🔍 Proses XML",
             command=self.run_xml_parsing,
             font=ctk.CTkFont(size=14, weight="bold"),
             height=40,
@@ -578,18 +578,19 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         self.copy_btn = ctk.CTkButton(
             export_btn_frame,
-            text="📋 Copy Table",
-            width=100,
+            text="📋 Salin Tabel",
+            width=110,
             command=self.copy_xml_results,
-            fg_color="gray",
+            fg_color="gray30",
+            hover_color="gray25",
             state="disabled",
         )
         self.copy_btn.pack(side="left", padx=(0, 10))
 
         self.export_xml_btn = ctk.CTkButton(
             export_btn_frame,
-            text="💾 Export Excel",
-            width=100,
+            text="💾 Ekspor Excel",
+            width=110,
             command=self.export_xml_results,
             fg_color="#2B7A0B",
             hover_color="#1F5A08",
@@ -1289,138 +1290,107 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.notifications.success("Export berhasil")
 
     def create_settings_tab(self):
-        """Create Settings tab for managing Coretax Credentials"""
+        """Create Settings tab for managing CoreTax accounts and browser settings"""
         tab = self.tabview.tab("Settings")
 
-        # Container
-        container = ctk.CTkFrame(tab)
-        container.pack(fill="both", expand=True, padx=20, pady=20)
-
-        # Title
-        title_label = ctk.CTkLabel(
-            container,
-            text="Coretax Credentials Manager",
-            font=ctk.CTkFont(size=16, weight="bold"),
+        # Save bar pinned to the bottom
+        bar = make_action_bar(tab)
+        self.save_settings_btn = ctk.CTkButton(
+            bar,
+            text="💾 Simpan & Aktifkan",
+            command=self.save_settings,
+            width=180,
+            height=38,
+            fg_color=COLOR_GREEN,
+            hover_color=COLOR_GREEN_HOVER,
+            font=ctk.CTkFont(size=13, weight="bold"),
         )
-        title_label.pack(anchor="w", padx=20, pady=(10, 20))
+        self.save_settings_btn.pack(side="left", padx=15, pady=12)
+        ctk.CTkLabel(
+            bar,
+            text="Akun yang dipilih menjadi akun AKTIF untuk proses otomatisasi.",
+            font=ctk.CTkFont(size=11),
+            text_color="gray",
+        ).pack(side="left", padx=(0, 15))
 
-        # Account Selection
+        container = ctk.CTkScrollableFrame(tab)
+        container.pack(fill="both", expand=True, padx=5, pady=(5, 0))
+
+        self._section_label(container, "Akun CoreTax")
+
         account_frame = ctk.CTkFrame(container, fg_color="transparent")
         account_frame.pack(fill="x", padx=20, pady=(0, 10))
-
-        account_label = ctk.CTkLabel(
-            account_frame, text="Select Account:", font=ctk.CTkFont(size=12)
+        ctk.CTkLabel(account_frame, text="Pilih Akun", font=ctk.CTkFont(size=12)).pack(
+            anchor="w", pady=(0, 5)
         )
-        account_label.pack(anchor="w", pady=(0, 5))
-
         self.account_var = ctk.StringVar()
         self.account_menu = ctk.CTkOptionMenu(
             account_frame,
             variable=self.account_var,
             values=["Default"],
             command=self.on_account_change,
-            width=260,  # Reduced width to fit button
+            width=260,
         )
         self.account_menu.pack(side="left", padx=(0, 10))
-
         self.add_account_btn = ctk.CTkButton(
             account_frame,
-            text="➕ New",
+            text="➕ Akun Baru",
             command=self.add_new_account,
-            width=60,
-            fg_color="#1f6aa5",
-            hover_color="#144870",
+            width=110,
+            fg_color=COLOR_BLUE,
+            hover_color=COLOR_BLUE_HOVER,
         )
         self.add_account_btn.pack(side="left")
 
-        # Credentials Form
         form_frame = ctk.CTkFrame(container, fg_color="transparent")
-        form_frame.pack(fill="x", padx=20, pady=10)
+        form_frame.pack(fill="x", padx=20, pady=(5, 10))
 
-        # Username
-        username_label = ctk.CTkLabel(
-            form_frame, text="Username:", font=ctk.CTkFont(size=12)
-        )
-        username_label.pack(anchor="w", pady=(0, 5))
-
+        ctk.CTkLabel(
+            form_frame, text="ID Pengguna (NIK/NPWP)", font=ctk.CTkFont(size=12)
+        ).pack(anchor="w", pady=(0, 5))
         self.username_entry = ctk.CTkEntry(
-            form_frame, width=300, placeholder_text="Enter Coretax Username"
+            form_frame, width=300, placeholder_text="ID pengguna CoreTax"
         )
-        self.username_entry.pack(anchor="w", pady=(0, 15))
+        self.username_entry.pack(anchor="w", pady=(0, 12))
 
-        # Password
-        password_label = ctk.CTkLabel(
-            form_frame, text="Password:", font=ctk.CTkFont(size=12)
+        ctk.CTkLabel(form_frame, text="Kata Sandi", font=ctk.CTkFont(size=12)).pack(
+            anchor="w", pady=(0, 5)
         )
-        password_label.pack(anchor="w", pady=(0, 5))
-
         self.password_entry = ctk.CTkEntry(
-            form_frame, width=300, placeholder_text="Enter Coretax Password", show="*"
+            form_frame, width=300, placeholder_text="Kata sandi CoreTax", show="*"
         )
-        self.password_entry.pack(anchor="w", pady=(0, 15))
+        self.password_entry.pack(anchor="w", pady=(0, 12))
 
         # Auto submit login (global, not per account)
         self.auto_submit_login_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
             form_frame,
-            text="Auto submit login",
+            text="Login otomatis",
             variable=self.auto_submit_login_var,
-        ).pack(anchor="w", pady=(0, 5))
-
+        ).pack(anchor="w", pady=(0, 4))
         ctk.CTkLabel(
             form_frame,
             text="Centang 'Saya bukan robot' lalu klik 'Masuk' otomatis setelah terverifikasi",
             font=ctk.CTkFont(size=10),
             text_color="gray",
-        ).pack(anchor="w", pady=(0, 20))
+        ).pack(anchor="w")
 
-        # Browser Settings Section
-        browser_section_label = ctk.CTkLabel(
-            form_frame, text="Browser Settings", font=ctk.CTkFont(size=13, weight="bold")
-        )
-        browser_section_label.pack(anchor="w", pady=(5, 10))
-
-        version_main_label = ctk.CTkLabel(
-            form_frame, text="Version Main:", font=ctk.CTkFont(size=12)
-        )
-        version_main_label.pack(anchor="w", pady=(0, 5))
-
+        self._section_label(container, "Pengaturan Browser")
+        browser_frame = ctk.CTkFrame(container, fg_color="transparent")
+        browser_frame.pack(fill="x", padx=20, pady=(0, 15))
+        ctk.CTkLabel(
+            browser_frame, text="Versi Chrome (angka mayor)", font=ctk.CTkFont(size=12)
+        ).pack(anchor="w", pady=(0, 5))
         self.browser_version_main_entry = ctk.CTkEntry(
-            form_frame,
-            width=300,
-            placeholder_text="auto",
+            browser_frame, width=300, placeholder_text="otomatis"
         )
-        self.browser_version_main_entry.pack(anchor="w", pady=(0, 5))
-
-        version_main_hint = ctk.CTkLabel(
-            form_frame,
-            text="Kosongkan untuk deteksi otomatis (auto)",
+        self.browser_version_main_entry.pack(anchor="w", pady=(0, 4))
+        ctk.CTkLabel(
+            browser_frame,
+            text="Kosongkan untuk mengikuti versi Chrome yang terpasang",
             font=ctk.CTkFont(size=10),
             text_color="gray",
-        )
-        version_main_hint.pack(anchor="w", pady=(0, 15))
-
-        # Save Button
-        self.save_settings_btn = ctk.CTkButton(
-            form_frame,
-            text="💾 Save & Activate",
-            command=self.save_settings,
-            width=150,
-            height=35,
-            fg_color="#2B7A0B",
-            hover_color="#1F5A08",
-            font=ctk.CTkFont(size=13, weight="bold"),
-        )
-        self.save_settings_btn.pack(anchor="w", pady=(10, 0))
-
-        # Info Label
-        info_label_1 = ctk.CTkLabel(
-            container,
-            text="Akun yang dipilih akan menjadi akun AKTIF untuk proses otomatisasi.",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color="gray",
-        )
-        info_label_1.pack(anchor="w", padx=20, pady=(20, 0))
+        ).pack(anchor="w")
 
     def load_settings_ui(self):
         """Load credentials into UI fields"""
@@ -1575,15 +1545,15 @@ class CoreTaxAutoGUI(ctk.CTk):
                 )
 
             self.notifications.success(
-                f"Account '{current_account_name}' updated and activated!"
+                f"Akun '{current_account_name}' disimpan dan diaktifkan"
             )
             self.add_log(
-                f"Credentials for '{current_account_name}' saved and set as active. Browser version_main: {version_main_value}"
+                f"Akun '{current_account_name}' disimpan dan diaktifkan. Versi Chrome: {version_main_value or 'otomatis'}"
             )
 
         except Exception as e:
             log.error(f"Error saving settings: {e}")
-            self.notifications.error(f"Failed to save credentials: {e}")
+            self.notifications.error(f"Gagal menyimpan pengaturan: {e}")
 
     def import_excel(self):
         """Import NIK and NPWP data from Excel file (Optimized for large datasets)"""

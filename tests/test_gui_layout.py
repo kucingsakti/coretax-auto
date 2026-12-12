@@ -228,3 +228,36 @@ def test_nik_finish_restores_buttons(gui_app):
         assert gui_app.nik_npwp_status.cget("text") == "Validasi gagal!"
     finally:
         gui_app._set_browser_state("idle")
+
+
+def _texts(widget):
+    import customtkinter as ctk
+
+    found = []
+    for child in widget.winfo_children():
+        if isinstance(child, (ctk.CTkLabel, ctk.CTkCheckBox, ctk.CTkButton)):
+            found.append(child.cget("text"))
+        found.extend(_texts(child))
+    return found
+
+
+def test_settings_save_visible(gui_app, fully_visible):
+    show_tab(gui_app, "Settings")
+    fully_visible(gui_app, gui_app.save_settings_btn)
+    assert "Simpan & Aktifkan" in gui_app.save_settings_btn.cget("text")
+
+
+def test_settings_labels_indonesian(gui_app):
+    texts = " | ".join(_texts(gui_app.tabview.tab("Settings")))
+    for english in ("Username", "Password", "Select Account", "Browser Settings", "Version Main", "Auto submit"):
+        assert english not in texts, english
+    assert "Kata Sandi" in texts
+    assert "ID Pengguna" in texts
+
+
+def test_xml_parse_visible(gui_app, fully_visible):
+    show_tab(gui_app, "XML Parser")
+    fully_visible(gui_app, gui_app.parse_btn)
+    texts = " | ".join(_texts(gui_app.tabview.tab("XML Parser")))
+    for english in ("Input Files", "Parse Data", "Copy Table", "Export Excel"):
+        assert english not in texts, english
