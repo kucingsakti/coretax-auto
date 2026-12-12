@@ -1,3 +1,4 @@
+import os
 import sys
 import zipfile
 
@@ -135,6 +136,12 @@ def test_update_script_runs_with_non_ascii_paths(tmp_path):
     u.base_dir = base
     staging = u.temp_dir / "staging José"
     safe_extract_zip(z, staging)
+    # In a real update the staged files are extracted long after the installed
+    # ones were written, so robocopy sees them as "Newer". Here both are written
+    # within the same millisecond; robocopy then classes app.txt as "Same" or
+    # "Modified" (equal size and mtime) and skips it, which made this test flaky.
+    newer = (base / "app.txt").stat().st_mtime_ns + 2_000_000_000
+    os.utime(staging / "app.txt", ns=(newer, newer))
     script = u.create_update_script(staging, restart=False)
     args = u._script_args(staging, restart=False)
     args[2] = "99999999"  # nonexistent PID; never kill the test runner
