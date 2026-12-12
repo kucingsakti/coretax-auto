@@ -1,5 +1,6 @@
 """Configuration management"""
 
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -33,11 +34,19 @@ def normalize_version_main(value: Any) -> Optional[int]:
     return None
 
 
+class ConfigSaveRefused(Exception):
+    """settings.yaml must not be written (it could not be read, so saving would lose it)."""
+
+
 class Config:
     """Configuration manager for the application"""
 
     _instance = None
     _config: Dict[str, Any] = {}
+    # Error text when settings.yaml exists but could not be read; saving is refused then
+    load_error: Optional[str] = None
+    # Where save() writes: settings.yaml in the app folder, even when the example was loaded
+    settings_path: Optional[Path] = None
 
     def __new__(cls):
         """Singleton pattern"""
@@ -70,11 +79,13 @@ class Config:
         """
         # Always load defaults first
         self._load_defaults()
+        self.load_error = None
 
         try:
             # Get base directory (executable dir or project root)
             base_dir = self.get_executable_dir()
             path = base_dir / config_path
+            self.settings_path = path
 
             # If config doesn't exist, try example file
             if not path.exists():
@@ -96,7 +107,9 @@ class Config:
             log.info(f"Configuration loaded from {path}")
         except Exception as e:
             log.error(f"Error loading config: {e}")
-            # Defaults are already loaded, so we're safe
+            # Defaults are loaded so the app can run, but the file on disk still
+            # holds the user's accounts: never overwrite it with these defaults.
+            self.load_error = str(e)
 
     def _normalize_browser_version(self):
         """Coerce legacy browser.version_main values (e.g. '144', '') to int/None"""
@@ -203,6 +216,29 @@ class Config:
             config = config[k]
 
         config[keys[-1]] = value
+
+    def save(self) -> Path:
+        """Write the whole config to settings.yaml in the app folder.
+
+        Raises ConfigSaveRefused when settings.yaml could not be read at load
+        time: the in-memory config is then only defaults, and writing it would
+        wipe the accounts and keys in the file.
+        """
+        if self.load_error is not None:
+            raise ConfigSaveRefused(
+                f"settings.yaml tidak bisa dibaca ({self.load_error}). "
+                "Perbaiki file itu lalu buka ulang aplikasi sebelum menyimpan."
+            )
+        target = self.settings_path or (self.get_executable_dir() / "config" / "settings.yaml")
+        if target.name.endswith(".example"):
+            raise ConfigSaveRefused(f"Tidak menyimpan ke file contoh: {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            yaml.safe_dump(self._config, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        os.replace(tmp, target)
+        log.info(f"Configuration saved to {target}")
+        return target
 
     @property
     def all(self) -> Dict[str, Any]:

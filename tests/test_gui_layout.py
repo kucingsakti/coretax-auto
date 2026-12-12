@@ -1,6 +1,10 @@
 """Main window layout at its minimum size (900x600): key controls reachable without scrolling."""
+import hashlib
 import threading
 import time
+from pathlib import Path
+
+import pytest
 
 from src import __version__
 from src.models.enums import ActionType
@@ -379,3 +383,46 @@ def test_header_shows_account_used_at_launch(gui_app, monkeypatch):
         gui_app.browser_controller = None
         gui_app.browser_running = False
         gui_app._set_browser_state("idle")
+
+
+REAL_SETTINGS = Path(__file__).parent.parent / "config" / "settings.yaml"
+
+
+def _fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+@pytest.fixture
+def isolated_settings(tmp_path, monkeypatch):
+    """Point every path a settings save could use at tmp_path (old code included),
+    and fail if the real config/settings.yaml changes."""
+    from src.core.config import Config, config
+
+    before = _fingerprint(REAL_SETTINGS)
+    (tmp_path / "config").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Config, "get_executable_dir", lambda self: tmp_path)
+    monkeypatch.setattr(config, "settings_path", tmp_path / "config" / "settings.yaml", raising=False)
+    yield tmp_path / "config" / "settings.yaml"
+    assert _fingerprint(REAL_SETTINGS) == before, "the real settings.yaml was modified"
+
+
+def test_settings_save_uses_config_save(gui_app, monkeypatch, isolated_settings):
+    from src.core.config import config
+
+    calls = []
+    monkeypatch.setattr(config, "save", lambda: calls.append(1), raising=False)
+    gui_app.save_settings()
+    assert calls == [1]
+
+
+def test_settings_save_refused_when_config_unreadable(gui_app, monkeypatch, isolated_settings):
+    from src.core.config import ConfigSaveRefused, config
+
+    def refuse():
+        raise ConfigSaveRefused("settings.yaml tidak bisa dibaca (found character '@')")
+
+    monkeypatch.setattr(config, "save", refuse)
+    gui_app.save_settings()
+    assert "tidak bisa dibaca" in gui_app.log_panel.preview_label.cget("text")
+    assert not isolated_settings.exists()

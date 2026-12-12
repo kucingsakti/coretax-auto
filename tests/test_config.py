@@ -7,9 +7,12 @@ from src.core.config import Config, config as global_config, normalize_version_m
 
 @pytest.fixture(autouse=True)
 def _restore_config_state():
+    # Config is a singleton: Config() in these tests is the app-wide instance
     saved = copy.deepcopy(global_config._config)
+    saved_error, saved_path = global_config.load_error, global_config.settings_path
     yield
     global_config._config = saved
+    global_config.load_error, global_config.settings_path = saved_error, saved_path
 
 
 @pytest.mark.parametrize(
@@ -53,3 +56,47 @@ def test_legacy_empty_string_version_main_is_auto(tmp_path, monkeypatch):
 def test_default_version_main_is_auto(tmp_path, monkeypatch):
     c = _load_from_yaml(tmp_path, monkeypatch, "app:\n  theme: blue\n")
     assert c.get("browser.version_main") is None
+
+
+# --- saving: never overwrite a settings.yaml that could not be read ----------
+BROKEN_YAML = "coretax:\n  accounts:\n  - name: 'CAP'\n    username: '1'\n    password: @secret\n"
+
+
+def test_unreadable_settings_marks_load_error(tmp_path, monkeypatch):
+    c = _load_from_yaml(tmp_path, monkeypatch, BROKEN_YAML)
+    assert c.load_error is not None
+    assert "@" in c.load_error or "token" in c.load_error
+
+
+def test_save_refused_when_settings_unreadable(tmp_path, monkeypatch):
+    from src.core.config import ConfigSaveRefused
+
+    c = _load_from_yaml(tmp_path, monkeypatch, BROKEN_YAML)
+    with pytest.raises(ConfigSaveRefused):
+        c.save()
+    # the user's file is left exactly as it was
+    assert (tmp_path / "config" / "settings.yaml").read_text(encoding="utf-8") == BROKEN_YAML
+
+
+def test_save_writes_settings_in_app_dir_and_round_trips(tmp_path, monkeypatch):
+    import yaml
+
+    c = _load_from_yaml(tmp_path, monkeypatch, "coretax:\n  selected_account: 'CAP'\n")
+    assert c.load_error is None
+    c.set("coretax.accounts", [{"name": "CAP", "username": "1", "password": "@secret"}])
+    monkeypatch.chdir(tmp_path.parent)  # a different working directory must not matter
+    c.save()
+    saved = yaml.safe_load((tmp_path / "config" / "settings.yaml").read_text(encoding="utf-8"))
+    assert saved["coretax"]["accounts"][0]["password"] == "@secret"
+    assert saved["coretax"]["selected_account"] == "CAP"
+
+
+def test_save_creates_settings_when_only_example_exists(tmp_path, monkeypatch):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "settings.yaml.example").write_text("app:\n  theme: blue\n")
+    monkeypatch.setattr(Config, "get_executable_dir", lambda self: tmp_path)
+    c = Config()
+    c.load_config()
+    c.save()
+    assert (tmp_path / "config" / "settings.yaml").exists()
+    assert (tmp_path / "config" / "settings.yaml.example").read_text() == "app:\n  theme: blue\n"

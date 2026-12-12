@@ -23,7 +23,7 @@ from src.actions.get_data import GetDataAction
 from src.actions.get_detail_data import GetDetailDataAction
 from src.actions.offline_bulk_rename_pdf import OfflineBulkRenamePDFAction
 from src.core.browser_controller import BrowserController
-from src.core.config import config, normalize_version_main
+from src.core.config import ConfigSaveRefused, config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
 from src.gui.widgets import (
     ACTION_LABELS,
@@ -119,6 +119,14 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         # Load settings tab content
         self.load_settings_ui()
+
+        if config.load_error:
+            message = (
+                "config/settings.yaml tidak bisa dibaca, aplikasi memakai pengaturan bawaan. "
+                f"Perbaiki file itu lalu buka ulang aplikasi. Detail: {config.load_error}"
+            )
+            self.add_log(message)
+            self.notifications.warning(message)
 
         # Auto-check for updates after 2 seconds (silent mode)
         self.after(2000, lambda: self.check_update(silent=True))
@@ -1487,11 +1495,12 @@ class CoreTaxAutoGUI(ctk.CTk):
             config.set("coretax.selected_account", new_name)
 
             # Save immediately (structure only)
-            import yaml
-
-            config_path = Path("config/settings.yaml")
-            with open(config_path, "w", encoding="utf-8") as f:
-                yaml.safe_dump(config.all, f, default_flow_style=False, sort_keys=False)
+            try:
+                config.save()
+            except ConfigSaveRefused as e:
+                log.error(f"New account not saved: {e}")
+                self.add_log(f"Akun baru TIDAK disimpan ke file: {e}")
+                self.notifications.error(f"Akun baru tidak disimpan: {e}")
 
             # Refresh UI
             self.load_settings_ui()
@@ -1557,23 +1566,14 @@ class CoreTaxAutoGUI(ctk.CTk):
 
             config.set("coretax.accounts", new_accounts)
 
-            # Persist to disk
-            import yaml
-
-            config_path = Path("config/settings.yaml")
-            if not config_path.exists():
-                base_dir = config.get_executable_dir()
-                config_path = base_dir / "config/settings.yaml"
-
-            config_path.parent.mkdir(parents=True, exist_ok=True)
-
-            # Save entire config
-            final_config = config.all
-
-            with open(config_path, "w", encoding="utf-8") as f:
-                yaml.safe_dump(
-                    final_config, f, default_flow_style=False, sort_keys=False
-                )
+            # Persist to disk (refused when settings.yaml could not be read)
+            try:
+                config.save()
+            except ConfigSaveRefused as e:
+                log.error(f"Settings not saved: {e}")
+                self.add_log(f"Pengaturan TIDAK disimpan: {e}")
+                self.notifications.error(f"Pengaturan tidak disimpan: {e}")
+                return
 
             self.notifications.success(
                 f"Akun '{current_account_name}' disimpan dan diaktifkan"
