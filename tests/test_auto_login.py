@@ -127,6 +127,67 @@ def test_auto_submit_when_page_has_no_captcha(controller, monkeypatch):
     page["#loginButton"].click.assert_called_once()
 
 
+CHECKBOX = "altcha-widget input[type='checkbox']"
+
+
+def page_with_altcha_checkbox(verifies_on_click=True):
+    """Live page as of 2026-12: ALTCHA stays 'pending' until its checkbox is clicked."""
+    page = current_page()
+    checkbox = MagicMock(name="altcha_checkbox")
+    checkbox.is_selected.return_value = False
+    page[CHECKBOX] = checkbox
+    driver = make_driver(page, ["pending"])
+
+    def run_script(script, *args):
+        return "verified" if (verifies_on_click and checkbox.click.called) else "pending"
+
+    driver.execute_script.side_effect = run_script
+    return page, driver
+
+
+def test_auto_submit_ticks_altcha_checkbox_then_clicks_login(controller, monkeypatch):
+    use_config(monkeypatch, auto_submit=True)
+    page, controller.driver = page_with_altcha_checkbox()
+
+    assert controller.auto_login() is True
+
+    page[CHECKBOX].click.assert_called_once()
+    page["#loginButton"].click.assert_called_once()
+
+
+def test_altcha_checkbox_left_alone_when_auto_submit_off(controller, monkeypatch):
+    use_config(monkeypatch, auto_submit=False)
+    page, controller.driver = page_with_altcha_checkbox()
+
+    assert controller.auto_login() is True
+
+    page[CHECKBOX].click.assert_not_called()
+    page["#loginButton"].click.assert_not_called()
+
+
+def test_altcha_checkbox_not_clicked_when_already_verified(controller, monkeypatch):
+    use_config(monkeypatch, auto_submit=True)
+    page = current_page()
+    checkbox = MagicMock(name="altcha_checkbox")
+    page[CHECKBOX] = checkbox
+    controller.driver = make_driver(page, ["verified"])
+
+    assert controller.auto_login() is True
+
+    checkbox.click.assert_not_called()
+    page["#loginButton"].click.assert_called_once()
+
+
+def test_no_submit_when_ticked_altcha_does_not_verify(controller, monkeypatch):
+    use_config(monkeypatch, auto_submit=True)
+    page, controller.driver = page_with_altcha_checkbox(verifies_on_click=False)
+
+    assert controller.auto_login() is True
+
+    page[CHECKBOX].click.assert_called_once()
+    page["#loginButton"].click.assert_not_called()
+
+
 def test_missing_username_field_does_not_fill_or_submit(controller, monkeypatch):
     use_config(monkeypatch, auto_submit=True)
     pwd = MagicMock(name="pwd")

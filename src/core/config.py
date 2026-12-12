@@ -156,7 +156,7 @@ class Config:
                     {"name": "Default", "username": "", "password": ""}
                 ],
                 "selected_account": "Default",
-                # Click 'Masuk' automatically once the login page's ALTCHA check passes
+                # Tick ALTCHA's 'Saya bukan robot' and click 'Masuk' once it verifies
                 "auto_submit_login": False,
             }
         }

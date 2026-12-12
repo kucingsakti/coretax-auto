@@ -41,9 +41,10 @@ class BrowserController:
 
     # CoreTax login page (identityproviderportal/Account/Login), checked 2026-12:
     # input#userid[name=Username], input#password[name=Password], button#loginButton,
-    # plus an ALTCHA proof-of-work widget that the page solves by itself and that
-    # writes its token into input[name=altcha]. The server rejects the form
-    # without that token. Older pages used id="Username", which is kept as a fallback.
+    # plus an ALTCHA proof-of-work widget ("Saya bukan robot"). The widget only starts
+    # solving after its checkbox is clicked; it then writes its token into
+    # input[name=altcha]. The server rejects the form without that token.
+    # Older pages used id="Username", which is kept as a fallback.
     LOGIN_USERNAME_SELECTORS = (
         "#userid",
         "input[name='Username']",
@@ -59,6 +60,7 @@ class BrowserController:
         "#loginButton",
         "#loginForm button[type='submit']",
     )
+    ALTCHA_CHECKBOX_SELECTORS = ("altcha-widget input[type='checkbox']",)
     # Returns 'absent' (no captcha on the page), 'verified' (token present) or 'pending'.
     ALTCHA_STATE_SCRIPT = """
         var widget = document.querySelector('altcha-widget');
@@ -67,7 +69,7 @@ class BrowserController:
         return (token && token.value) ? 'verified' : 'pending';
     """
     LOGIN_FIELD_TIMEOUT = 10.0
-    ALTCHA_TIMEOUT = 30.0
+    ALTCHA_TIMEOUT = 60.0
     LOGIN_POLL_INTERVAL = 0.5
 
     def __init__(self):
@@ -414,6 +416,8 @@ class BrowserController:
             log.info("Silakan klik 'Masuk' untuk melanjutkan login")
             return True
 
+        self._tick_altcha_checkbox()
+
         if not self._wait_for_altcha(self.ALTCHA_TIMEOUT):
             log.warning(
                 "Verifikasi ALTCHA belum selesai; centang 'Saya bukan robot' lalu klik 'Masuk' secara manual"
@@ -453,6 +457,21 @@ class BrowserController:
     def _type_into(element, value: str) -> None:
         element.clear()
         element.send_keys(value)
+
+    def _tick_altcha_checkbox(self) -> None:
+        """Click the 'Saya bukan robot' checkbox so ALTCHA starts verifying.
+
+        Does nothing when the page has no ALTCHA or it is already verified.
+        """
+        if self.driver.execute_script(self.ALTCHA_STATE_SCRIPT) != "pending":
+            return
+        checkbox = self._find_first(self.ALTCHA_CHECKBOX_SELECTORS, self.LOGIN_FIELD_TIMEOUT)
+        if checkbox is None:
+            log.warning("Checkbox 'Saya bukan robot' tidak ditemukan")
+            return
+        if not checkbox.is_selected():
+            log.info("Mencentang 'Saya bukan robot'...")
+            checkbox.click()
 
     def _wait_for_altcha(self, timeout: float) -> bool:
         """Wait for the page's ALTCHA widget to finish verifying.

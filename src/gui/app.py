@@ -1609,7 +1609,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         ctk.CTkLabel(
             form_frame,
-            text="Klik 'Masuk' otomatis setelah verifikasi 'Saya bukan robot' selesai",
+            text="Centang 'Saya bukan robot' lalu klik 'Masuk' otomatis setelah terverifikasi",
             font=ctk.CTkFont(size=10),
             text_color="gray",
         ).pack(anchor="w", pady=(0, 20))
