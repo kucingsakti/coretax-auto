@@ -1,7 +1,7 @@
 {
   "version": "1.0.17",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.17.zip",
-  "release_date": "2026-12-13T15:40:26.861951+00:00",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.17-1.zip",
+  "release_date": "2026-12-13T15:43:59.417159+00:00",
   "notes": "v1.0.17: checkbox untuk menyalakan/mematikan filter Masa Pajak dan Tanggal Faktur Pajak; proxy mati secara default; download PDF lebih cepat lewat API CoreTax dan dikelompokkan per tanggal faktur; ambil detail faktur (Faktur + Barang) lewat API CoreTax; impersonate otomatis setelah login.",
-  "sha256": "f81a060e0da402f2b016995f3a5b1efbeb8c3b3d7533cba7e73d46db9511c2c6"
+  "sha256": "7820f23d62d8bf9cd7a63e968dbdcdd0df49ba1721d2bdf29d0a8c22eda81e47"
 }
