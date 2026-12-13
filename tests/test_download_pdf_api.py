@@ -6,6 +6,8 @@ import base64
 import time
 from unittest.mock import MagicMock
 
+from selenium.common.exceptions import WebDriverException
+
 import pytest
 
 from src.actions import download_pdf as pdf_mod
@@ -141,7 +143,8 @@ def test_no_part_files_left(make_action, tmp_path):
 
 
 def test_duplicate_targets_download_once(make_action):
-    api = FakePdfApi([page(rec(1), rec(1)), page()])
+    # two records (different RecordId) whose file names are the same
+    api = FakePdfApi([page(rec(1), dict(rec(1), RecordId="r1b")), page()])
     a = make_action(api)
 
     assert a.execute() is True
@@ -274,3 +277,50 @@ def test_falls_back_when_captured_list_is_another_menu(make_action):
 
     a._download_by_clicking.assert_called_once_with()
     assert api.fetch_calls == []
+
+
+def test_repeated_record_ids_across_pages_download_once_and_warn(make_action, tmp_path):
+    # the list order shifted between two pages: r2 comes back on page 2
+    api = FakePdfApi([page(rec(1), rec(2)), page(rec(2), rec(3)), page(rec(4))])
+    a = make_action(api)
+
+    assert a.execute() is True
+
+    assert sum(len(call) for call in api.download_calls) == 4
+    assert any(m.startswith("PERINGATAN") and "1 faktur" in m for m in a.messages)
+    assert a.messages[-1] == "Selesai! 4 PDF diunduh, 0 dilewati (sudah ada), 0 gagal"
+
+
+def test_browser_error_mid_run_reports_what_was_saved(make_action, tmp_path):
+    calls = []
+
+    def results(bodies):
+        calls.append(bodies)
+        if len(calls) == 2:
+            raise WebDriverException("script timeout")
+        return [ok(b) for b in bodies]
+
+    api = FakePdfApi([page(rec(1), rec(2)), page(rec(3))], download_results=results)
+    a = make_action(api)
+
+    assert a.execute() is False
+
+    assert target(tmp_path, 1).exists() and target(tmp_path, 2).exists()
+    assert a.messages[-1].startswith("ERROR: Unduhan PDF terhenti")
+    assert "2 PDF sudah tersimpan" in a.messages[-1]
+    assert "script timeout" in a.messages[-1]
+
+
+def test_failed_record_without_number_is_logged_by_record_id(make_action, monkeypatch):
+    errors = []
+    monkeypatch.setattr(pdf_mod.log, "error", lambda m, *a, **k: errors.append(m))
+    draft = dict(rec(1), TaxInvoiceNumber=None)
+    api = FakePdfApi(
+        [page(draft)],
+        download_results=lambda bodies: [{"status": 500, "data": None, "error": "HTTP 500"} for _ in bodies],
+    )
+    a = make_action(api)
+
+    a.execute()
+
+    assert any("Gagal unduh PDF r1:" in e for e in errors)

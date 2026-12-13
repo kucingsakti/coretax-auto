@@ -3,6 +3,9 @@
 Record fields and request bodies are described in
 docs/superpowers/specs/2026-12-13-download-pdf-api-design.md.
 """
+import json
+import shutil
+import subprocess
 from unittest.mock import MagicMock
 
 import pytest
@@ -128,6 +131,22 @@ def test_sanitize_part_matches_old_behavior():
     assert sanitize_part(None) == "unknown" and sanitize_part("") == "unknown"
 
 
+
+def test_pdf_target_without_number_uses_record_id(tmp_path):
+    draft = {
+        "RecordId": "3f2a9c1e-77b0-4d2e-9a51-0c6f1d2e3b4a",
+        "TaxInvoiceDate": "2026-12-10T00:00:00+07:00",
+        "BuyerTaxpayerNameClear": "PT ABC",
+    }
+    other = dict(draft, RecordId="8d01b4c2-1111-4d2e-9a51-0c6f1d2e3b4a")
+
+    first = pdf_target(draft, TaxType.PAJAK_KELUARAN, tmp_path)
+    second = pdf_target(other, TaxType.PAJAK_KELUARAN, tmp_path)
+
+    assert first.name == "pk-unknown-10-12-2026-PT_ABC-3f2a9c1e-77b.pdf"
+    assert first != second
+
+
 # --- CoreTaxPdfApi against a fake page ----------------------------------------
 
 
@@ -213,3 +232,52 @@ def test_refresh_auth_waits_for_newer_stamp(no_sleep):
 def test_refresh_auth_times_out(no_sleep):
     page = FakeApiPage(bump_on_refresh=False)
     assert CoreTaxPdfApi(page.driver).refresh_auth(timeout=0.05) is False
+
+
+# --- DOWNLOAD_SCRIPT run in Node with a fake XMLHttpRequest ---------------------
+
+NODE_HARNESS = """
+const script = %s;
+const answers = %s;
+global.window = {__coretaxAuth: {headers: {}}};
+global.location = {origin: 'https://example.test'};
+global.XMLHttpRequest = class {
+    open() {}
+    setRequestHeader() {}
+    send(body) {
+        const answer = answers[JSON.parse(body).i];
+        setTimeout(() => {
+            this.status = answer.status;
+            this.responseText = answer.text;
+            try { this.onloadend(); } catch (e) { /* a browser reports it and goes on */ }
+        }, 0);
+    }
+};
+let finished = false;
+new Function(script)([{i: 0}, {i: 1}], 4, (results) => {
+    finished = true;
+    console.log(JSON.stringify(results));
+});
+process.on('exit', () => { if (!finished) { console.log('NOFINISH'); } });
+"""
+
+
+def run_download_script(answers, tmp_path):
+    harness = tmp_path / "harness.js"
+    harness.write_text(NODE_HARNESS % (json.dumps(api_mod.DOWNLOAD_SCRIPT), json.dumps(answers)))
+    out = subprocess.run(["node", str(harness)], capture_output=True, text=True, timeout=30)
+    return out.stdout.strip()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_download_script_finishes_when_an_answer_is_null(tmp_path):
+    pdf = json.dumps({
+        "IsSuccessful": True,
+        "Payload": {"Message": {"IsSuccessful": True, "FileIsReady": True, "Data": "JVBERi0xLjQK"}},
+    })
+    out = run_download_script([{"status": 200, "text": "null"}, {"status": 200, "text": pdf}], tmp_path)
+
+    assert out != "NOFINISH"
+    first, second = json.loads(out)
+    assert first["data"] is None and first["error"]
+    assert second == {"status": 200, "data": "JVBERi0xLjQK", "error": None}

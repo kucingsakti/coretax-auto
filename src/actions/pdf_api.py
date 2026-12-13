@@ -45,6 +45,7 @@ PDF_MENUS = {
 # 200+ characters, which pushed paths past Windows' 260-character limit.
 NAME_MAX = 50
 REFERENCE_MAX = 50
+RECORD_ID_CHARS = 12  # stands in for the invoice number of a record that has none (a draft)
 NO_DATE_FOLDER = "tanpa-tanggal"
 UNKNOWN = "unknown"
 
@@ -115,7 +116,8 @@ def pdf_target(record: dict, tax_type: TaxType, base_dir: Path) -> Path:
         record.get("ReturnNumber") if is_return else record.get("Reference"), REFERENCE_MAX
     )
     nama = capped_part(record.get(menu.name_field), NAME_MAX)
-    nomor = sanitize_part(record.get("TaxInvoiceNumber"))
+    number = record.get("TaxInvoiceNumber")
+    nomor = sanitize_part(number) if number else capped_part(record.get("RecordId"), RECORD_ID_CHARS)
     return Path(base_dir) / menu.folder / folder / f"{menu.prefix}-{referensi}-{tanggal}-{nama}-{nomor}.pdf"
 
 
@@ -125,7 +127,7 @@ def pdf_target(record: dict, tax_type: TaxType, base_dir: Path) -> Path:
 # the headers of CoreTax's own requests and replay them, and return records, PDF
 # data and status codes to Python, never the headers.
 
-LIST_PAGE_ROWS = 500  # records per list request (the UI asks for 50)
+LIST_PAGE_ROWS = 1000  # records per list request (the UI asks for 50; 1000 answers in ~0.6 s)
 DOWNLOAD_BATCH = 12  # PDFs per script call
 DOWNLOAD_CONCURRENCY = 4  # parallel PDF requests; CoreTax is not faster above this
 AUTH_REFRESH_TIMEOUT = 15.0  # seconds to wait for a request with fresh headers
@@ -214,7 +216,7 @@ DOWNLOAD_SCRIPT = _POST_JS + """
     var url = location.origin + '/einvoiceportal/api/DownloadInvoice/download-invoice-document';
     var results = new Array(bodies.length), next = 0, active = 0, ended = 0;
     if (!bodies.length) { finish([]); return; }
-    var outcome = function (x) {
+    var judge = function (x) {
         if (x.status !== 200) {
             return {status: x.status, data: null, error: x.status ? 'HTTP ' + x.status : 'Network error'};
         }
@@ -227,6 +229,11 @@ DOWNLOAD_SCRIPT = _POST_JS + """
         if (!m.FileIsReady) { return {status: 200, data: null, error: 'File belum siap'}; }
         if (!m.Data || m.Data.slice(0, 8) !== 'JVBERi0x') { return {status: 200, data: null, error: 'Bukan PDF'}; }
         return {status: 200, data: m.Data, error: null};
+    };
+    // An answer judge() cannot read (a null body) must still end its request,
+    // or the batch never finishes.
+    var outcome = function (x) {
+        try { return judge(x); } catch (e) { return {status: x.status || 0, data: null, error: 'Jawaban tidak terbaca'}; }
     };
     var pump = function () {
         while (active < limit && next < bodies.length) {

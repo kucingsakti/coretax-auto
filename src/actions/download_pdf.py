@@ -10,6 +10,7 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException,
     NoSuchElementException,
     StaleElementReferenceException,
+    WebDriverException,
 )
 from selenium.webdriver.common.by import By
 
@@ -74,6 +75,7 @@ class DownloadPDFAction(BaseAction):
         self.pdf_api = CoreTaxPdfApi(driver)
         self._captured = None
         self._api_done = 0
+        self._api_saved = 0
 
     def execute(self) -> bool:
         """
@@ -280,7 +282,7 @@ class DownloadPDFAction(BaseAction):
 
     def _fetch_all_records(self):
         """Every record of the filtered list, or None after reporting an error or a stop."""
-        records = []
+        records, seen, repeated = [], set(), 0
         first = 0
         while True:
             if self.is_stop_requested():
@@ -295,11 +297,28 @@ class DownloadPDFAction(BaseAction):
                 self.update_progress(f"ERROR: Gagal mengambil daftar faktur (HTTP {status})", 0)
                 return None
             batch = page.get("records") or []
-            records.extend(batch)
+            for record in batch:
+                record_id = record.get("RecordId")
+                if record_id and record_id in seen:
+                    repeated += 1
+                    continue
+                seen.add(record_id)
+                records.append(record)
             self.update_progress(f"Mengambil daftar faktur: {len(records)} faktur", 28)
             if len(batch) < LIST_PAGE_ROWS:
-                return records
+                break
             first += LIST_PAGE_ROWS
+        if repeated:
+            # A record on two pages means the list order moved between requests,
+            # so another record may have slipped past both pages.
+            warning = (
+                f"PERINGATAN: {repeated} faktur muncul dua kali di daftar CoreTax; urutan daftar "
+                f"bergeser, sebagian faktur mungkin terlewat. Jalankan ulang untuk melengkapi "
+                f"(PDF yang sudah ada dilewati)"
+            )
+            log.warning(warning)
+            self.update_progress(warning, 28)
+        return records
 
     def _write_pdf(self, target: Path, data: str):
         """Write a base64 PDF through <target>.part; None on success, else the reason."""
@@ -331,6 +350,8 @@ class DownloadPDFAction(BaseAction):
             for (record, target), result in zip(batch, results):
                 if result.get("data"):
                     reason = self._write_pdf(target, result["data"])
+                    if not reason:
+                        self._api_saved += 1
                 else:
                     reason = result.get("error") or "Tidak ada data PDF"
                 if reason:
@@ -344,6 +365,7 @@ class DownloadPDFAction(BaseAction):
 
     def _download_via_api(self) -> bool:
         """List every filtered invoice and fetch the missing PDFs into <jenis>/<tanggal>/."""
+        self._api_saved = 0
         try:
             records = self._fetch_all_records()
             if records is None:
@@ -379,7 +401,7 @@ class DownloadPDFAction(BaseAction):
 
             letter_field = menu_for(self.tax_type).letter_field
             for record, _, reason in failed:
-                log.error(f"Gagal unduh PDF {record.get(letter_field)}: {reason}")
+                log.error(f"Gagal unduh PDF {record.get(letter_field) or record.get('RecordId')}: {reason}")
             downloaded = len(jobs) - len(failed)
             self.total_downloaded = downloaded
             self.update_progress(
@@ -390,6 +412,17 @@ class DownloadPDFAction(BaseAction):
             return not (jobs and len(failed) == len(jobs))
         except _SessionExpired:
             self.update_progress(SESSION_EXPIRED_MESSAGE, 0)
+            return False
+        except WebDriverException as e:
+            # The page stopped answering: a script timeout, or CoreTax left for the login page
+            reason = ((e.msg if getattr(e, "msg", None) else str(e)).strip().splitlines() or ["?"])[0]
+            message = (
+                f"ERROR: Unduhan PDF terhenti ({reason}). {self._api_saved} PDF sudah tersimpan; "
+                f"jalankan ulang untuk melanjutkan (PDF yang sudah ada dilewati). "
+                f"Bila sesi CoreTax habis, login ulang dulu."
+            )
+            log.error(message)
+            self.update_progress(message, 0)
             return False
 
     def _get_column_headers(self):
