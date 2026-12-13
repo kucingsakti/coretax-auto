@@ -2423,6 +2423,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 page,
                 output_format="json",
                 browser_controller=self.browser_controller,
+                **filter_kwargs,
             )
 
         elif self.selected_action == ActionType.GET_DETAIL_DATA_XLSX:
@@ -2431,6 +2432,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 page,
                 output_format="xlsx",
                 browser_controller=self.browser_controller,
+                **filter_kwargs,
             )
 
         elif self.selected_action == ActionType.DOWNLOAD_XLSX:
