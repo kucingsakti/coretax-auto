@@ -359,7 +359,7 @@ git commit -m "feat(data): typed multi-sheet XLSX writer"
   - `InvoiceListMixin`, `SESSION_EXPIRED_MESSAGE`, `STOPPED_MESSAGE` and `_SessionExpired` (Task 1).
   - `CoreTaxPdfApi`, `menu_for` (pdf_api).
   - `CoreTaxDetailApi`, `DETAIL_BATCH` and `view_url` (Task 2).
-  - `detail_rows`, `columns_for`, `json_record`, `IncompleteDetail` and `GAGAL_COLUMNS` (Task 3).
+  - `rows_from_payload`, `columns_for`, `json_record`, `IncompleteDetail` and `GAGAL_COLUMNS` (Task 3).
   - `save_xlsx_sheets` (Task 4) and `DataHandler.save_json`.
 - Produces:
   - `class GetDetailDataAction(InvoiceListMixin, BaseAction)` with `__init__(self, tax_type, driver, output_format="json", browser_controller=None, masa_pajak_bulan=None, masa_pajak_tahun=None, tanggal_faktur_dari=None, tanggal_faktur_sampai=None)`.
