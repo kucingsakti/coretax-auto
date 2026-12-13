@@ -239,3 +239,19 @@ def test_rename_file_numbers_duplicates(pdf_action, tmp_path):
     pdf_action._rename_file(tmp_path / "a.pdf", "REF", "11-12-2026", "N", "F")
     out = pdf_action._rename_file(tmp_path / "b.pdf", "REF", "11-12-2026", "N", "F")
     assert out.name == "pk-REF-11-12-2026-N-F_1.pdf"
+
+
+def test_navigation_click_intercepted_falls_back_to_js(pdf_action, monkeypatch):
+    """A scrolled page puts the sidebar under the fixed top bar (seen live 2026-12-13)."""
+    from selenium.common.exceptions import ElementClickInterceptedException
+
+    monkeypatch.setattr(pdf_mod, "apply_invoice_filters", lambda driver, filters: None)
+    item = MagicMock()
+    item.click.side_effect = ElementClickInterceptedException("covered by .tw-bar-top")
+    link = MagicMock()
+    link.find_element.return_value = item
+    pdf_action.driver.find_element.return_value = link
+    pdf_action.pdf_api = MagicMock()
+
+    assert pdf_action._navigate_and_filter() is True
+    pdf_action.driver.execute_script.assert_any_call("arguments[0].click();", item)

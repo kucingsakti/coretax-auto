@@ -409,6 +409,13 @@ class DownloadPDFAction(BaseAction):
             
         return nama_col, faktur_col
 
+    def _click_menu(self, element):
+        """Click a sidebar item; a scrolled page puts it under the fixed top bar, then click by JS."""
+        try:
+            element.click()
+        except ElementClickInterceptedException:
+            self.driver.execute_script("arguments[0].click();", element)
+
     def _navigate_and_filter(self):
         """Helper to handle common navigation and filtering"""
         try:
@@ -418,7 +425,7 @@ class DownloadPDFAction(BaseAction):
                     By.CSS_SELECTOR, 'li a[href*="/e-invoice-portal/id-ID/e-invoice-dashboard"]'
                 )
                 dashboard_li = dashboard_link.find_element(By.XPATH, "./..")
-                dashboard_li.click()
+                self._click_menu(dashboard_li)
                 self.update_progress("Menunggu loading Dashboard...", 10)
                 time.sleep(5)  # Wait for load
             except Exception as e:
@@ -451,7 +458,7 @@ class DownloadPDFAction(BaseAction):
                     By.CSS_SELECTOR, f'li a[href*="/e-invoice-portal/id-ID/{target_href}"]'
                 )
                 target_li = target_link.find_element(By.XPATH, "./..")
-                target_li.click()
+                self._click_menu(target_li)
                 
                 self.update_progress(f"Menunggu loading {label}...", 15)
                 time.sleep(5)  # Wait for load
