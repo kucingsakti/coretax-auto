@@ -148,6 +148,13 @@ class Config:
                 "mode": "r2",
                 "path": ""
             },
+            "urls": {
+                # CoreTax's <menu>/view APIs used by Ambil Detail Data
+                "CORETAX_URL_PK_DETAIL_VIEW": "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputinvoice/view",
+                "CORETAX_URL_PM_DETAIL_VIEW": "https://coretaxdjp.pajak.go.id/einvoiceportal/api/inputinvoice/view",
+                "CORETAX_URL_RPK_DETAIL_VIEW": "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputreturn/view",
+                "CORETAX_URL_RPM_DETAIL_VIEW": "https://coretaxdjp.pajak.go.id/einvoiceportal/api/inputreturn/view",
+            },
             "export": {
                 "json_indent": 2,
                 "xlsx_sheet_name": "CoreTax Data",

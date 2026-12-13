@@ -100,3 +100,13 @@ def test_save_creates_settings_when_only_example_exists(tmp_path, monkeypatch):
     c.save()
     assert (tmp_path / "config" / "settings.yaml").exists()
     assert (tmp_path / "config" / "settings.yaml.example").read_text() == "app:\n  theme: blue\n"
+
+
+def test_defaults_include_detail_view_urls():
+    c = Config()
+    c._load_defaults()
+    base = "https://coretaxdjp.pajak.go.id/einvoiceportal/api/"
+    assert c.get("urls.CORETAX_URL_PK_DETAIL_VIEW") == base + "outputinvoice/view"
+    assert c.get("urls.CORETAX_URL_PM_DETAIL_VIEW") == base + "inputinvoice/view"
+    assert c.get("urls.CORETAX_URL_RPK_DETAIL_VIEW") == base + "outputreturn/view"
+    assert c.get("urls.CORETAX_URL_RPM_DETAIL_VIEW") == base + "inputreturn/view"

@@ -45,6 +45,8 @@ urls:
   CORETAX_URL_PK_DETAIL_VIEW: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputinvoice/view"
   CORETAX_URL_PM_DETAIL: "https://coretaxdjp.pajak.go.id/e-invoice-portal/id-ID/edit-input-invoice/"
   CORETAX_URL_PM_DETAIL_VIEW: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/inputinvoice/view"
+  CORETAX_URL_RPK_DETAIL_VIEW: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputreturn/view"
+  CORETAX_URL_RPM_DETAIL_VIEW: "https://coretaxdjp.pajak.go.id/einvoiceportal/api/inputreturn/view"
 
 # Validation timing settings for NIK/NPWP validation
 validation:
