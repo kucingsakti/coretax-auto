@@ -14,7 +14,7 @@ from selenium.webdriver.common.by import By
 
 from src.actions.base_action import BaseAction
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
-from src.actions.pdf_api import sanitize_part
+from src.actions.pdf_api import date_folder, menu_for, sanitize_part
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
 from src.utils.download_watch import (
@@ -358,7 +358,7 @@ class DownloadPDFAction(BaseAction):
             log.warning(f"Failed to inject click listener: {e}")
 
     def _rename_file(self, file_path: Path, referensi: str, tanggal: str, nama_lawan_transaksi: str = None, nomor_faktur_pajak: str = None):
-        """Rename file with standard convention: pk-{referensi}-{tanggal}-{nama}-{nomor_faktur}.pdf"""
+        """Move a PDF to <pdf_dir>/<jenis>/<YYYY-MM-DD>/pk-{referensi}-{tanggal}-{nama}-{nomor_faktur}.pdf"""
         try:
             # Determine prefix based on TaxType
             if self.tax_type == TaxType.PAJAK_KELUARAN:
@@ -407,12 +407,14 @@ class DownloadPDFAction(BaseAction):
             # Construct new filename
             # Format: f"{prefix}-{referensi}-{tanggal}-{nama_pembeli_penjual}-{nomor_faktur_pajak}.pdf"
             new_filename = f"{prefix}-{referensi}-{tanggal}-{nama}-{nofp}.pdf"
-            new_filepath = self.pdf_dir / new_filename
+            target_dir = self.pdf_dir / menu_for(self.tax_type).folder / date_folder(tanggal)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            new_filepath = target_dir / new_filename
             
             counter = 1
             while new_filepath.exists():
                 new_filename = f"{prefix}-{referensi}-{tanggal}-{nama}-{nofp}_{counter}.pdf"
-                new_filepath = self.pdf_dir / new_filename
+                new_filepath = target_dir / new_filename
                 counter += 1
                 
             file_path.rename(new_filepath)

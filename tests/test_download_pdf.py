@@ -217,3 +217,25 @@ def test_xlsx_auto_stop_reports_stopped(tmp_path, monkeypatch):
     assert a._execute_auto() is False
     assert time.monotonic() - t < 2
     assert any("dihentikan" in m for m in messages)
+
+
+def test_rename_file_moves_into_type_and_date_folder(pdf_action, tmp_path):
+    src = tmp_path / "x.pdf"
+    src.write_bytes(b"%PDF")
+    out = pdf_action._rename_file(src, "REF", "11-12-2026", "N", "F")
+    assert out == tmp_path / "pajak_keluaran" / "2026-12-11" / "pk-REF-11-12-2026-N-F.pdf"
+    assert out.exists() and not src.exists()
+
+
+def test_rename_file_unreadable_date_goes_to_tanpa_tanggal(pdf_action, tmp_path):
+    src = tmp_path / "x.pdf"
+    src.write_bytes(b"%PDF")
+    assert pdf_action._rename_file(src, "REF", "unknown", "N", "F").parent.name == "tanpa-tanggal"
+
+
+def test_rename_file_numbers_duplicates(pdf_action, tmp_path):
+    for name in ("a.pdf", "b.pdf"):
+        (tmp_path / name).write_bytes(b"%PDF")
+    pdf_action._rename_file(tmp_path / "a.pdf", "REF", "11-12-2026", "N", "F")
+    out = pdf_action._rename_file(tmp_path / "b.pdf", "REF", "11-12-2026", "N", "F")
+    assert out.name == "pk-REF-11-12-2026-N-F_1.pdf"
