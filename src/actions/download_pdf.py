@@ -12,8 +12,8 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
-from selenium.webdriver.common.keys import Keys
 from src.actions.base_action import BaseAction
+from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
 from src.utils.download_watch import (
@@ -28,11 +28,15 @@ from src.utils.paths import get_app_dir
 class DownloadPDFAction(BaseAction):
     """Handles PDF download automation with pagination"""
 
-    def __init__(self, tax_type, driver, browser_controller=None, masa_pajak_bulan=None, masa_pajak_tahun=None, mode="auto"):
+    def __init__(self, tax_type, driver, browser_controller=None, masa_pajak_bulan=None, masa_pajak_tahun=None, mode="auto",
+                 tanggal_faktur_dari=None, tanggal_faktur_sampai=None):
         """Initialize PDF download action"""
         super().__init__(tax_type, driver, browser_controller)
         self.masa_pajak_bulan = masa_pajak_bulan
         self.masa_pajak_tahun = masa_pajak_tahun
+        self.invoice_filters = InvoiceFilters(
+            masa_pajak_bulan, masa_pajak_tahun, tanggal_faktur_dari, tanggal_faktur_sampai
+        )
         self.mode = mode
         self.data_handler = DataHandler()
         self.total_downloaded = 0
@@ -290,63 +294,16 @@ class DownloadPDFAction(BaseAction):
             # 3. Wait 3 seconds
             time.sleep(3)
 
-            # 4. Apply Filters if provided
-            if self.masa_pajak_tahun or self.masa_pajak_bulan:
-                self.update_progress("Menerapkan filter...", 20)
-                try:
-                    # 3.1 Year Filter
-                    if self.masa_pajak_tahun:
-                        year_input = self.driver.find_element(
-                            By.CSS_SELECTOR, '#filterTaxInvoiceYear input'
-                        )
-                        year_input.click()
-                        year_input.clear()
-                        year_input.send_keys(self.masa_pajak_tahun)
-                        log.info(f"Applied year filter: {self.masa_pajak_tahun}")
+            # 4. Apply filters; "Semua" clears CoreTax's default period
+            self.update_progress("Menerapkan filter...", 20)
+            try:
+                apply_invoice_filters(self.driver, self.invoice_filters)
+            except InvoiceFilterError as e:
+                log.error(f"Failed to apply filters: {e}")
+                self.update_progress(f"ERROR: Gagal menerapkan filter: {e}", 0)
+                return False
+            self.update_progress("Menunggu data setelah filter...", 25)
 
-                    # 3.2 Month Filter
-                    if self.masa_pajak_bulan:
-                        # Clear existing selection
-                        try:
-                            clear_icon = self.driver.find_element(
-                                By.CSS_SELECTOR,
-                                '#filterTaxInvoicePeriod .p-dropdown-clear-icon.pi.pi-times.ng-star-inserted'
-                            )
-                            clear_icon.click()
-                        except NoSuchElementException:
-                            pass # No clear icon or not selected yet
-
-                        # Select new month
-                        period_dropdown = self.driver.find_element(
-                            By.ID, "filterTaxInvoicePeriod"
-                        )
-                        period_dropdown.click()
-                        
-                        period_input = self.driver.switch_to.active_element
-                        period_input.send_keys(self.masa_pajak_bulan)
-                        time.sleep(1) # Wait for drop down to likely filter
-                        period_input.send_keys(Keys.ARROW_DOWN)
-                        period_input.send_keys(Keys.ENTER)
-                        log.info(f"Applied month filter: {self.masa_pajak_bulan}")
-
-                except Exception as e:
-                    log.error(f"Failed to apply filters: {e}")
-                    self.update_progress(
-                        "ERROR: Gagal menerapkan filter masa pajak, proses dihentikan", 0
-                    )
-                    return False
-
-                try:
-                    refresh_btn = self.driver.find_element(
-                        By.CSS_SELECTOR, 'button[icon="pi pi-refresh"]'
-                    )
-                    refresh_btn.click()
-                except Exception as e:
-                    log.warning(f"Failed to click refresh: {e}")
-
-                self.update_progress("Menunggu data setelah filter...", 25)
-                time.sleep(5)
-            
             return True
         except Exception as e:
             log.error(f"Navigation/Filter failed: {e}")

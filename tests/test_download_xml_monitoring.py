@@ -80,20 +80,6 @@ def test_modal_selectors_have_no_contains(action):
     assert ":contains(" not in inspect.getsource(mod)
 
 
-def test_filter_failure_returns_false(tmp_path, monkeypatch):
-    monkeypatch.setattr(mod.time, "sleep", lambda *_a, **_k: None)
-    driver = MagicMock()
-
-    def find(by, sel):
-        if "filterTaxInvoiceYear" in sel:
-            raise RuntimeError("boom")
-        return MagicMock()
-
-    driver.find_element.side_effect = find
-    a = DownloadXMLMonitoringAction(
-        TaxType.PAJAK_KELUARAN, driver, MagicMock(), masa_pajak_tahun="2025"
-    )
-    assert a._navigate_and_filter() is False
 
 
 def _capture(action):

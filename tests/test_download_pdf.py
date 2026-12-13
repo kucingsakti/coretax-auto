@@ -136,23 +136,6 @@ def test_no_invalid_css_selectors_in_actions():
     assert 'a[href*".pdf"]' not in src and ":contains(" not in src
 
 
-def test_filter_failure_aborts_pdf(pdf_action):
-    pdf_action.masa_pajak_tahun = "2026"
-    pdf_action.driver.find_element.side_effect = [
-        MagicMock(),  # dashboard link
-        MagicMock(),  # target link
-        RuntimeError("filter boom"),  # year input
-    ]
-    pdf_action.process_table_rows = MagicMock()
-    assert pdf_action._navigate_and_filter() is False
-
-    pdf_action.driver.find_element.side_effect = [
-        MagicMock(),
-        MagicMock(),
-        RuntimeError("filter boom"),
-    ]
-    assert pdf_action.execute() is False
-    pdf_action.process_table_rows.assert_not_called()
 
 
 def test_navigation_failure_aborts_pdf(pdf_action):
@@ -204,15 +187,6 @@ def _xlsx_action(tmp_path, monkeypatch):
     return a
 
 
-def test_filter_failure_aborts_xlsx(tmp_path, monkeypatch):
-    a = _xlsx_action(tmp_path, monkeypatch)
-    a.masa_pajak_tahun = "2026"
-    a.driver.find_element.side_effect = [MagicMock(), MagicMock(), RuntimeError("boom")]
-    a._find_export_button = MagicMock()
-    assert a._navigate_and_filter() is False
-    a.driver.find_element.side_effect = [MagicMock(), MagicMock(), RuntimeError("boom")]
-    assert a.execute() is False
-    a._find_export_button.assert_not_called()
 
 
 def test_xlsx_auto_uses_snapshot_not_count(tmp_path, monkeypatch):

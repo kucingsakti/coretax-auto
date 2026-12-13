@@ -1,0 +1,68 @@
+"""The download actions apply Masa Pajak, Tahun and Tanggal Faktur through invoice_filters."""
+from datetime import date
+from unittest.mock import MagicMock
+
+import pytest
+
+import src.actions.download_pdf as pdf_mod
+import src.actions.download_xlsx as xlsx_mod
+import src.actions.download_xml_monitoring as xml_mod
+from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters
+from src.models.enums import TaxType
+
+ACTIONS = [
+    (pdf_mod, pdf_mod.DownloadPDFAction),
+    (xlsx_mod, xlsx_mod.DownloadXLSXAction),
+    (xml_mod, xml_mod.DownloadXMLMonitoringAction),
+]
+
+
+@pytest.fixture(params=ACTIONS, ids=lambda p: p[1].__name__)
+def action_setup(request, monkeypatch):
+    module, action_cls = request.param
+    monkeypatch.setattr(module.time, "sleep", lambda *_a, **_k: None)
+    apply = MagicMock()
+    monkeypatch.setattr(module, "apply_invoice_filters", apply)
+    return action_cls, apply
+
+
+def make(action_cls, **filters):
+    return action_cls(TaxType.PAJAK_MASUKAN, MagicMock(), MagicMock(), **filters)
+
+
+def test_navigate_applies_filters(action_setup):
+    action_cls, apply = action_setup
+    a = make(
+        action_cls,
+        masa_pajak_bulan=None,
+        masa_pajak_tahun="2026",
+        tanggal_faktur_dari=date(2026, 12, 10),
+        tanggal_faktur_sampai=date(2026, 12, 11),
+    )
+
+    assert a._navigate_and_filter() is True
+
+    apply.assert_called_once_with(
+        a.driver, InvoiceFilters(None, "2026", date(2026, 12, 10), date(2026, 12, 11))
+    )
+
+
+def test_navigate_applies_filters_when_all_semua(action_setup):
+    action_cls, apply = action_setup
+    a = make(action_cls)
+
+    assert a._navigate_and_filter() is True
+
+    apply.assert_called_once_with(a.driver, InvoiceFilters())
+
+
+def test_filter_error_aborts_action(action_setup):
+    action_cls, apply = action_setup
+    apply.side_effect = InvoiceFilterError("Filter tidak sesuai di CoreTax: x")
+    a = make(action_cls, masa_pajak_bulan="Desember", masa_pajak_tahun="2026")
+    messages = []
+    a.set_progress_callback(lambda m, p=0: messages.append(m))
+
+    assert a._navigate_and_filter() is False
+
+    assert messages[-1] == "ERROR: Gagal menerapkan filter: Filter tidak sesuai di CoreTax: x"
