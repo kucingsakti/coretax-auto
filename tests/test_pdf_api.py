@@ -3,9 +3,19 @@
 Record fields and request bodies are described in
 docs/superpowers/specs/2026-12-13-download-pdf-api-design.md.
 """
+from unittest.mock import MagicMock
+
 import pytest
 
-from src.actions.pdf_api import date_folder, download_body, pdf_target, sanitize_part
+import src.actions.pdf_api as api_mod
+from src.actions.invoice_filters import REFRESH_SCRIPT
+from src.actions.pdf_api import (
+    CoreTaxPdfApi,
+    date_folder,
+    download_body,
+    pdf_target,
+    sanitize_part,
+)
 from src.models.enums import TaxType
 
 PK = {
@@ -107,3 +117,90 @@ def test_date_folder(text, folder):
 def test_sanitize_part_matches_old_behavior():
     assert sanitize_part("PT  Maju / Jaya\n") == "PT_Maju_Jaya"
     assert sanitize_part(None) == "unknown" and sanitize_part("") == "unknown"
+
+
+# --- CoreTaxPdfApi against a fake page ----------------------------------------
+
+
+class FakeApiPage:
+    """Answers the page scripts of CoreTaxPdfApi the way the live page does."""
+
+    def __init__(self, list_request=None, stamp=1, bump_on_refresh=True):
+        self.list_request = list_request
+        self.stamp = stamp
+        self.bump_on_refresh = bump_on_refresh
+        self.calls = []
+        self.driver = MagicMock()
+        self.driver.execute_script.side_effect = self.run
+        self.driver.execute_async_script.side_effect = self.run_async
+
+    def run(self, script, *args):
+        self.calls.append((script, args))
+        if script == api_mod.CAPTURE_SCRIPT:
+            return None
+        if script == api_mod.CAPTURED_SCRIPT:
+            return self.list_request
+        if script == api_mod.AUTH_STAMP_SCRIPT:
+            return self.stamp
+        if script == REFRESH_SCRIPT:
+            if self.bump_on_refresh:
+                self.stamp += 1
+            return True
+        raise AssertionError(f"unexpected script: {script[:80]}")
+
+    def run_async(self, script, *args):
+        self.calls.append((script, args))
+        if script == api_mod.FETCH_PAGE_SCRIPT:
+            first, rows = args
+            return {"status": 200, "records": [{"RecordId": f"r{first + i}"} for i in range(2)]}
+        if script == api_mod.DOWNLOAD_SCRIPT:
+            bodies, concurrency = args
+            return [{"status": 200, "data": "JVBERi0x" + b["LetterNumber"], "error": None} for b in bodies]
+        raise AssertionError(f"unexpected async script: {script[:80]}")
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    monkeypatch.setattr(api_mod.time, "sleep", lambda s: None)
+
+
+def test_install_capture_runs_capture_script():
+    page = FakeApiPage()
+    CoreTaxPdfApi(page.driver).install_capture()
+    assert page.calls == [(api_mod.CAPTURE_SCRIPT, ())]
+
+
+def test_captured_is_none_before_any_list_request():
+    assert CoreTaxPdfApi(FakeApiPage().driver).captured() is None
+
+
+def test_fetch_page_sends_first_and_rows():
+    page = FakeApiPage()
+    result = CoreTaxPdfApi(page.driver).fetch_page(500, 500)
+    assert page.calls[-1] == (api_mod.FETCH_PAGE_SCRIPT, (500, 500))
+    assert result == {"status": 200, "records": [{"RecordId": "r500"}, {"RecordId": "r501"}]}
+
+
+def test_download_keeps_input_order_and_concurrency():
+    page = FakeApiPage()
+    bodies = [{"LetterNumber": "A"}, {"LetterNumber": "B"}]
+    results = CoreTaxPdfApi(page.driver).download(bodies)
+    assert page.calls[-1] == (api_mod.DOWNLOAD_SCRIPT, (bodies, 4))
+    assert [r["data"] for r in results] == ["JVBERi0xA", "JVBERi0xB"]
+
+
+def test_async_calls_set_script_timeout():
+    page = FakeApiPage()
+    CoreTaxPdfApi(page.driver).fetch_page(0, 500)
+    page.driver.set_script_timeout.assert_called_with(300)
+
+
+def test_refresh_auth_waits_for_newer_stamp(no_sleep):
+    page = FakeApiPage(stamp=3)
+    assert CoreTaxPdfApi(page.driver).refresh_auth() is True
+    assert (REFRESH_SCRIPT, ()) in page.calls
+
+
+def test_refresh_auth_times_out(no_sleep):
+    page = FakeApiPage(bump_on_refresh=False)
+    assert CoreTaxPdfApi(page.driver).refresh_auth(timeout=0.05) is False
