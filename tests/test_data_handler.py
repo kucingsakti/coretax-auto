@@ -115,3 +115,10 @@ def test_save_xlsx_sheets_none_is_empty(sheet_handler):
 
     ws = load_workbook(path)["S"]
     assert [c.value for c in ws[2]] == [None, None, None, 0]
+
+
+def test_save_xlsx_sheets_writes_other_values_as_text(sheet_handler):
+    path = sheet_handler.save_xlsx_sheets({"S": ([("t", "T")], [{"t": {"a": 1}}, {"t": [1, 2]}])}, "o.xlsx")
+
+    ws = load_workbook(path)["S"]
+    assert (ws["A2"].value, ws["A3"].value) == ("{'a': 1}", "[1, 2]")

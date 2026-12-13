@@ -8,11 +8,13 @@ request and return payloads only, never the headers.
 from src.actions.pdf_api import _POST_JS, SCRIPT_TIMEOUT
 from src.core.config import config
 from src.models.enums import TaxType
+from src.utils.logger import log
 
 DETAIL_BATCH = 40  # view requests per script call
 DETAIL_CONCURRENCY = 8  # parallel view requests; 16 was barely faster with higher latency
 
-_API = "https://coretaxdjp.pajak.go.id/einvoiceportal/api/"
+_CORETAX = "https://coretaxdjp.pajak.go.id/"
+_API = _CORETAX + "einvoiceportal/api/"
 
 VIEW_URL_KEYS = {
     TaxType.PAJAK_KELUARAN: ("urls.CORETAX_URL_PK_DETAIL_VIEW", _API + "outputinvoice/view"),
@@ -37,9 +39,18 @@ REFERENCE_URL = "https://coretaxdjp.pajak.go.id/referencedata/api/currentreferen
 
 
 def view_url(tax_type: TaxType) -> str:
-    """The view endpoint of a tax type's menu; unknown types use Pajak Keluaran."""
+    """The view endpoint of a tax type's menu; unknown types use Pajak Keluaran.
+
+    The replay carries the bearer token, so a configured URL outside CoreTax is ignored.
+    """
     key, default = VIEW_URL_KEYS.get(tax_type, VIEW_URL_KEYS[TaxType.PAJAK_KELUARAN])
-    return config.get(key) or default
+    configured = config.get(key)
+    if not configured:
+        return default
+    if not str(configured).startswith(_CORETAX):
+        log.warning(f"{key} bukan alamat CoreTax, memakai {default}")
+        return default
+    return configured
 
 
 # arguments: url, request bodies, concurrency. Returns one {status, payload, error} per body, in order.

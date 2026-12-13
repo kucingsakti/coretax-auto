@@ -162,8 +162,12 @@ class DataHandler:
                         cell.value = value
                         cell.number_format = "dd-mm-yyyy"
                         value = "dd-mm-yyyy"
-                    else:
+                    elif isinstance(value, (bool, int, float)):
                         cell.value = value
+                    else:
+                        value = ILLEGAL_CHARACTERS_RE.sub("", str(value))
+                        cell.value = value
+                        cell.data_type = "s"
                     widths[col - 1] = max(widths[col - 1], len(str(value)))
             for col, width in enumerate(widths, start=1):
                 ws.column_dimensions[get_column_letter(col)].width = min(width + 2, 50)

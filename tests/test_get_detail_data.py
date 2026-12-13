@@ -346,3 +346,22 @@ def test_gui_passes_filters_to_detail_action():
     assert isinstance(action, GetDetailDataAction)
     assert action.invoice_filters == filters
     assert action.output_format == "xlsx"
+
+
+def test_malformed_payload_fails_only_that_detail(make_action, tmp_path):
+    def answers(bodies):
+        out = []
+        for b in bodies:
+            if b["RecordIdentifier"] == "r2":
+                out.append({"status": 200, "payload": invoice_payload(rows=[None]), "error": None})
+            else:
+                out.append(answer_for(b))
+        return out
+
+    a = make_action(three_records(), FakeDetailApi(answers))
+
+    assert a.execute() is True
+
+    [path] = output_files(tmp_path)
+    assert sheet_rows(path, "Gagal")[1] == [["04002", "r2", "Detail tidak terbaca (AttributeError)"]]
+    assert [r[0] for r in sheet_rows(path, "Faktur")[1]] == ["04001", "04003"]

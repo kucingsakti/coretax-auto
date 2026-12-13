@@ -109,6 +109,10 @@ class GetDetailDataAction(InvoiceListMixin, BaseAction):
                     self._fetched += 1
                 except IncompleteDetail as e:
                     failed.append((index, record, str(e)))
+                except Exception as e:
+                    # An answer of a shape the mapping does not expect fails only this invoice
+                    log.exception(f"Detail {record.get('RecordId')} tidak terbaca: {e}")
+                    failed.append((index, record, f"Detail tidak terbaca ({type(e).__name__})"))
             if count_progress:
                 done = min(start + len(batch), total)
                 self.update_progress(f"Detail {done} / {total}", 30 + 65 * done // total)

@@ -28,9 +28,10 @@ def test_view_url_defaults_and_config(monkeypatch):
     assert view_url(TaxType.RETUR_PAJAK_KELUARAN) == HOST + "/einvoiceportal/api/outputreturn/view"
     assert view_url(TaxType.PAJAK_MASUKAN) == HOST + "/einvoiceportal/api/inputinvoice/view"
 
-    configured = {"urls.CORETAX_URL_PK_DETAIL_VIEW": "https://x/view"}
+    custom = HOST + "/einvoiceportal/api/v2/outputinvoice/view"
+    configured = {"urls.CORETAX_URL_PK_DETAIL_VIEW": custom}
     monkeypatch.setattr(detail_mod.config, "get", lambda key, default=None: configured.get(key, default))
-    assert view_url(TaxType.PAJAK_KELUARAN) == "https://x/view"
+    assert view_url(TaxType.PAJAK_KELUARAN) == custom
 
 
 def test_view_runs_script_with_concurrency_and_timeout():
@@ -149,3 +150,15 @@ def test_view_script_runs_at_most_concurrency_requests(tmp_path):
 
     assert out["maxOpen"] == 3
     assert [r["payload"]["RecordId"] for r in out["results"]] == [f"r{i}" for i in range(10)]
+
+
+@pytest.mark.parametrize("configured", [
+    "https://evil.example/einvoiceportal/api/outputinvoice/view",
+    "http://coretaxdjp.pajak.go.id/einvoiceportal/api/outputinvoice/view",
+    "https://coretaxdjp.pajak.go.id.evil.example/einvoiceportal/api/outputinvoice/view",
+])
+def test_view_url_outside_coretax_falls_back_to_default(monkeypatch, configured):
+    """The replay carries the bearer token, so it may only go to CoreTax itself."""
+    monkeypatch.setattr(detail_mod.config, "get", lambda key, default=None: configured)
+
+    assert view_url(TaxType.PAJAK_KELUARAN) == HOST + "/einvoiceportal/api/outputinvoice/view"
