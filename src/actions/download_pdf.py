@@ -1,5 +1,6 @@
 "Download PDF action handler"
 
+import base64
 import os
 import re
 import time
@@ -14,7 +15,16 @@ from selenium.webdriver.common.by import By
 
 from src.actions.base_action import BaseAction
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
-from src.actions.pdf_api import date_folder, menu_for, sanitize_part
+from src.actions.pdf_api import (
+    DOWNLOAD_BATCH,
+    LIST_PAGE_ROWS,
+    CoreTaxPdfApi,
+    date_folder,
+    download_body,
+    menu_for,
+    pdf_target,
+    sanitize_part,
+)
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
 from src.utils.download_watch import (
@@ -24,6 +34,15 @@ from src.utils.download_watch import (
 )
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
+
+
+FALLBACK_MESSAGE = "Request daftar CoreTax tidak tertangkap, memakai cara klik per baris"
+SESSION_EXPIRED_MESSAGE = "ERROR: Sesi CoreTax kedaluwarsa, login ulang lalu coba lagi"
+STOPPED_MESSAGE = "Proses dihentikan oleh user"
+
+
+class _SessionExpired(Exception):
+    """CoreTax kept answering 401 after the page refreshed its session."""
 
 
 class DownloadPDFAction(BaseAction):
@@ -48,6 +67,10 @@ class DownloadPDFAction(BaseAction):
         # PDFs already accounted for; a file outside this set that shows up before
         # a click came from an earlier row that timed out (an "orphan").
         self._seen_files = None
+        # Lists invoices and fetches PDFs through the CoreTax API of the open page
+        self.pdf_api = CoreTaxPdfApi(driver)
+        self._captured = None
+        self._api_done = 0
 
     def execute(self) -> bool:
         """
@@ -144,14 +167,19 @@ class DownloadPDFAction(BaseAction):
             return False
 
     def _execute_auto(self) -> bool:
-        """Execute automated download mode"""
-        try:
-            self.update_progress("Navigasi ke Dashboard...", 5)
-            
-            # Navigate and Apply Filters
-            if not self._navigate_and_filter():
-                return False
+        """Execute automated download mode: the CoreTax API, or clicking row by row."""
+        self.update_progress("Navigasi ke Dashboard...", 5)
+        if not self._navigate_and_filter():
+            return False
+        self._captured = self._captured_list()
+        if self._captured:
+            return self._download_via_api()
+        log.info(FALLBACK_MESSAGE)
+        return self._download_by_clicking()
 
+    def _download_by_clicking(self) -> bool:
+        """Click every row's download button, page by page (used when the API is unavailable)."""
+        try:
             self.update_progress("Memulai download PDF...", 30)
             page_number = 1
 
@@ -220,6 +248,146 @@ class DownloadPDFAction(BaseAction):
             return True
         except Exception as e:
             raise e
+
+    # --- API path -------------------------------------------------------------
+
+    def _captured_list(self):
+        """CoreTax's list request for this menu, captured during the filter refresh, or None."""
+        try:
+            captured = self.pdf_api.captured()
+        except Exception as e:
+            log.warning(f"Gagal membaca request daftar CoreTax: {e}")
+            return None
+        if not captured or menu_for(self.tax_type).list_path not in str(captured.get("url", "")):
+            return None
+        return captured
+
+    def _with_auth_retry(self, call, unauthorized):
+        """Run call(); on 401 let the page renew its session and run it once more."""
+        result = call()
+        if not unauthorized(result):
+            return result
+        log.warning("CoreTax menjawab 401, memperbarui sesi...")
+        if not self.pdf_api.refresh_auth():
+            raise _SessionExpired()
+        result = call()
+        if unauthorized(result):
+            raise _SessionExpired()
+        return result
+
+    def _fetch_all_records(self):
+        """Every record of the filtered list, or None after reporting an error or a stop."""
+        records = []
+        first = 0
+        while True:
+            if self.is_stop_requested():
+                self.update_progress(STOPPED_MESSAGE, 0)
+                return None
+            page = self._with_auth_retry(
+                lambda: self.pdf_api.fetch_page(first, LIST_PAGE_ROWS),
+                lambda result: result.get("status") == 401,
+            )
+            status = page.get("status")
+            if status != 200:
+                self.update_progress(f"ERROR: Gagal mengambil daftar faktur (HTTP {status})", 0)
+                return None
+            batch = page.get("records") or []
+            records.extend(batch)
+            self.update_progress(f"Mengambil daftar faktur: {len(records)} faktur", 28)
+            if len(batch) < LIST_PAGE_ROWS:
+                return records
+            first += LIST_PAGE_ROWS
+
+    def _write_pdf(self, target: Path, data: str):
+        """Write a base64 PDF through <target>.part; None on success, else the reason."""
+        part = target.with_name(target.name + ".part")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part.write_bytes(base64.b64decode(data))
+            part.replace(target)
+            return None
+        except (OSError, ValueError) as e:
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return str(e)
+
+    def _download_jobs(self, jobs, taxpayer_id, total, count_progress=True):
+        """Download (record, target) jobs in batches; failures as (record, target, reason), None if stopped."""
+        failed = []
+        for start in range(0, len(jobs), DOWNLOAD_BATCH):
+            if self.is_stop_requested():
+                return None
+            batch = jobs[start:start + DOWNLOAD_BATCH]
+            bodies = [download_body(record, self.tax_type, taxpayer_id) for record, _ in batch]
+            results = self._with_auth_retry(
+                lambda: self.pdf_api.download(bodies),
+                lambda answers: any(a.get("status") == 401 for a in answers),
+            )
+            for (record, target), result in zip(batch, results):
+                if result.get("data"):
+                    reason = self._write_pdf(target, result["data"])
+                else:
+                    reason = result.get("error") or "Tidak ada data PDF"
+                if reason:
+                    failed.append((record, target, reason))
+            if count_progress:
+                self._api_done += len(batch)
+                self.update_progress(
+                    f"PDF {self._api_done} / {total}", 30 + 65 * self._api_done // total
+                )
+        return failed
+
+    def _download_via_api(self) -> bool:
+        """List every filtered invoice and fetch the missing PDFs into <jenis>/<tanggal>/."""
+        try:
+            records = self._fetch_all_records()
+            if records is None:
+                return False
+            if not records:
+                self.update_progress("ERROR: Tidak ada data untuk didownload", 0)
+                return False
+
+            taxpayer_id = (self._captured.get("body") or {}).get("TaxpayerAggregateIdentifier")
+            total = len(records)
+            jobs, planned, skipped = [], set(), 0
+            for record in records:
+                target = pdf_target(record, self.tax_type, self.pdf_dir)
+                if target in planned or target.exists():
+                    skipped += 1
+                    continue
+                planned.add(target)
+                jobs.append((record, target))
+            log.info(f"{total} faktur: {len(jobs)} diunduh, {skipped} sudah ada")
+            self._api_done = skipped
+            self.update_progress(f"PDF {skipped} / {total}", 30 + 65 * skipped // total)
+
+            failed = self._download_jobs(jobs, taxpayer_id, total)
+            if failed:
+                log.info(f"Mencoba ulang {len(failed)} PDF yang gagal...")
+                failed = self._download_jobs(
+                    [(record, target) for record, target, _ in failed],
+                    taxpayer_id, total, count_progress=False,
+                )
+            if failed is None:
+                self.update_progress(STOPPED_MESSAGE, 0)
+                return False
+
+            letter_field = menu_for(self.tax_type).letter_field
+            for record, _, reason in failed:
+                log.error(f"Gagal unduh PDF {record.get(letter_field)}: {reason}")
+            downloaded = len(jobs) - len(failed)
+            self.total_downloaded = downloaded
+            self.update_progress(
+                f"Selesai! {downloaded} PDF diunduh, {skipped} dilewati (sudah ada), "
+                f"{len(failed)} gagal",
+                100,
+            )
+            return not (jobs and len(failed) == len(jobs))
+        except _SessionExpired:
+            self.update_progress(SESSION_EXPIRED_MESSAGE, 0)
+            return False
 
     def _get_column_headers(self):
         """Get strict column header names based on tax type"""
@@ -295,8 +463,13 @@ class DownloadPDFAction(BaseAction):
             # 3. Wait 3 seconds
             time.sleep(3)
 
-            # 4. Apply filters; "Semua" clears CoreTax's default period
+            # 4. Apply filters; "Semua" clears CoreTax's default period. The capture
+            # records the list request the filter's refresh sends (API download path).
             self.update_progress("Menerapkan filter...", 20)
+            try:
+                self.pdf_api.install_capture()
+            except Exception as e:
+                log.warning(f"Gagal memasang penangkap request CoreTax: {e}")
             try:
                 apply_invoice_filters(self.driver, self.invoice_filters)
             except InvoiceFilterError as e:

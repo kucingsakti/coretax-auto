@@ -66,3 +66,15 @@ def test_filter_error_aborts_action(action_setup):
     assert a._navigate_and_filter() is False
 
     assert messages[-1] == "ERROR: Gagal menerapkan filter: Filter tidak sesuai di CoreTax: x"
+
+
+def test_pdf_navigate_installs_capture_before_filters(monkeypatch):
+    monkeypatch.setattr(pdf_mod.time, "sleep", lambda *_a, **_k: None)
+    order = []
+    monkeypatch.setattr(pdf_mod, "apply_invoice_filters", lambda driver, f: order.append("filters"))
+    a = pdf_mod.DownloadPDFAction(TaxType.PAJAK_MASUKAN, MagicMock(), MagicMock())
+    a.pdf_api = MagicMock()
+    a.pdf_api.install_capture.side_effect = lambda: order.append("capture")
+
+    assert a._navigate_and_filter() is True
+    assert order == ["capture", "filters"]
