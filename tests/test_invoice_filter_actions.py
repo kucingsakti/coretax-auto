@@ -7,11 +7,12 @@ import pytest
 import src.actions.download_pdf as pdf_mod
 import src.actions.download_xlsx as xlsx_mod
 import src.actions.download_xml_monitoring as xml_mod
+import src.actions.invoice_list as list_mod
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters
 from src.models.enums import TaxType
 
 ACTIONS = [
-    (pdf_mod, pdf_mod.DownloadPDFAction),
+    (list_mod, pdf_mod.DownloadPDFAction),
     (xlsx_mod, xlsx_mod.DownloadXLSXAction),
     (xml_mod, xml_mod.DownloadXMLMonitoringAction),
 ]
@@ -71,7 +72,7 @@ def test_filter_error_aborts_action(action_setup):
 def test_pdf_navigate_installs_capture_before_filters(monkeypatch):
     monkeypatch.setattr(pdf_mod.time, "sleep", lambda *_a, **_k: None)
     order = []
-    monkeypatch.setattr(pdf_mod, "apply_invoice_filters", lambda driver, f: order.append("filters"))
+    monkeypatch.setattr(list_mod, "apply_invoice_filters", lambda driver, f: order.append("filters"))
     a = pdf_mod.DownloadPDFAction(TaxType.PAJAK_MASUKAN, MagicMock(), MagicMock())
     a.pdf_api = MagicMock()
     a.pdf_api.install_capture.side_effect = lambda: order.append("capture")

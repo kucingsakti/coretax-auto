@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.actions import download_pdf as pdf_mod
+import src.actions.invoice_list as list_mod
 from src.actions import download_xlsx as xlsx_mod
 from src.actions.download_pdf import DownloadPDFAction
 from src.actions.download_xlsx import DownloadXLSXAction
@@ -60,6 +61,7 @@ class _BoundedTime:
 @pytest.fixture
 def pdf_action(tmp_path, monkeypatch):
     monkeypatch.setattr(pdf_mod, "time", _BoundedTime())
+    monkeypatch.setattr(list_mod, "time", _BoundedTime())
     a = DownloadPDFAction(TaxType.PAJAK_KELUARAN, MagicMock(), MagicMock())
     a.pdf_dir = tmp_path
     a.data_handler = MagicMock()
@@ -245,7 +247,7 @@ def test_navigation_click_intercepted_falls_back_to_js(pdf_action, monkeypatch):
     """A scrolled page puts the sidebar under the fixed top bar (seen live 2026-12-13)."""
     from selenium.common.exceptions import ElementClickInterceptedException
 
-    monkeypatch.setattr(pdf_mod, "apply_invoice_filters", lambda driver, filters: None)
+    monkeypatch.setattr(list_mod, "apply_invoice_filters", lambda driver, filters: None)
     item = MagicMock()
     item.click.side_effect = ElementClickInterceptedException("covered by .tw-bar-top")
     link = MagicMock()

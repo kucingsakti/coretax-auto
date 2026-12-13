@@ -11,6 +11,7 @@ from selenium.common.exceptions import WebDriverException
 import pytest
 
 from src.actions import download_pdf as pdf_mod
+from src.actions import invoice_list as list_mod
 from src.actions.download_pdf import DownloadPDFAction
 from src.actions.pdf_api import pdf_target
 from src.models.enums import TaxType
@@ -89,7 +90,7 @@ class _NoSleep:
 @pytest.fixture
 def make_action(tmp_path, monkeypatch):
     monkeypatch.setattr(pdf_mod, "time", _NoSleep())
-    monkeypatch.setattr(pdf_mod, "LIST_PAGE_ROWS", 2)
+    monkeypatch.setattr(list_mod, "LIST_PAGE_ROWS", 2)
     monkeypatch.setattr(pdf_mod, "DOWNLOAD_BATCH", 2)
 
     def make(api, tax_type=TaxType.PAJAK_KELUARAN):
