@@ -50,3 +50,68 @@ def test_merge_trims_string_columns(handler, tmp_path):
     out = handler.merge_xlsx_files([str(a)], "m.xlsx")
     df = pd.read_excel(out, dtype=str, keep_default_na=False)
     assert df["Nama"].tolist() == ["PT A"]
+
+
+# --- save_xlsx_sheets: typed multi-sheet XLSX ------------------------------------
+
+from datetime import date, datetime
+
+from openpyxl import load_workbook
+
+COLUMNS = [("npwp", "NPWP"), ("tgl", "Tanggal"), ("dpp", "DPP"), ("n", "N")]
+
+
+@pytest.fixture
+def sheet_handler(tmp_path):
+    h = DataHandler()
+    h.xlsx_dir = tmp_path
+    return h
+
+
+def test_save_xlsx_sheets_keeps_types(sheet_handler, tmp_path):
+    rows = [{"npwp": "0012345678901000", "tgl": date(2026, 12, 10), "dpp": 1000000.5, "n": 3}]
+    path = sheet_handler.save_xlsx_sheets(
+        {"Faktur": (COLUMNS, rows), "Barang": ([("nama", "Nama")], [{"nama": "SABUN"}])}, "x.xlsx"
+    )
+
+    assert path == str(tmp_path / "x.xlsx")
+    wb = load_workbook(path)
+    assert wb.sheetnames == ["Faktur", "Barang"]
+    ws = wb["Faktur"]
+    assert [c.value for c in ws[1]] == ["NPWP", "Tanggal", "DPP", "N"]
+    npwp, tgl, dpp, n = ws[2]
+    assert npwp.value == "0012345678901000"
+    assert tgl.value == datetime(2026, 12, 10) and tgl.number_format == "dd-mm-yyyy"
+    assert dpp.value == 1000000.5
+    assert n.value == 3
+    assert ws.freeze_panes == "A2"
+    assert ws["A1"].font.bold
+
+
+def test_save_xlsx_sheets_writes_empty_sheet_with_headers(sheet_handler):
+    path = sheet_handler.save_xlsx_sheets({"Barang": (COLUMNS, [])}, "empty.xlsx")
+
+    ws = load_workbook(path)["Barang"]
+    assert ws.max_row == 1
+    assert [c.value for c in ws[1]] == ["NPWP", "Tanggal", "DPP", "N"]
+
+
+def test_save_xlsx_sheets_text_is_never_a_formula(sheet_handler):
+    path = sheet_handler.save_xlsx_sheets({"S": ([("t", "T")], [{"t": "=SUM(A1)"}, {"t": "+62"}])}, "f.xlsx")
+
+    ws = load_workbook(path)["S"]
+    assert ws["A2"].value == "=SUM(A1)" and ws["A2"].data_type == "s"
+    assert ws["A3"].value == "+62" and ws["A3"].data_type == "s"
+
+
+def test_save_xlsx_sheets_strips_control_characters(sheet_handler):
+    path = sheet_handler.save_xlsx_sheets({"S": ([("t", "T")], [{"t": "PT\x0bCONTOH\x1f"}])}, "c.xlsx")
+
+    assert load_workbook(path)["S"]["A2"].value == "PTCONTOH"
+
+
+def test_save_xlsx_sheets_none_is_empty(sheet_handler):
+    path = sheet_handler.save_xlsx_sheets({"S": (COLUMNS, [{"npwp": None, "tgl": None, "dpp": None, "n": 0}])}, "n.xlsx")
+
+    ws = load_workbook(path)["S"]
+    assert [c.value for c in ws[2]] == [None, None, None, 0]

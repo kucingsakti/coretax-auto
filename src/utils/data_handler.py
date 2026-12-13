@@ -2,9 +2,13 @@
 
 import json
 from pathlib import Path
-from datetime import datetime
-from typing import Any, List, Dict
+from datetime import date, datetime
+from typing import Any, Dict, List, Tuple
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 from src.utils.logger import log
 from src.core.config import config
 from src.utils.excel_io import read_excel_text
@@ -127,6 +131,46 @@ class DataHandler:
         except Exception as e:
             log.error(f"Error saving XLSX: {e}")
             raise
+
+    def save_xlsx_sheets(self, sheets: Dict[str, Tuple[List[Tuple[str, str]], List[Dict]]], filename: str) -> str:
+        """Write one sheet per entry: {sheet name: ([(key, header), ...], rows)}; return the path.
+
+        Text stays text (control characters Excel rejects are removed, and a leading
+        "=" is never a formula), dates are Excel dates, numbers stay numbers.
+        """
+        filepath = self.xlsx_dir / filename
+        wb = Workbook()
+        wb.remove(wb.active)
+        bold = Font(bold=True)
+        for name, (columns, rows) in sheets.items():
+            ws = wb.create_sheet(title=name)
+            widths = []
+            for col, (_, header) in enumerate(columns, start=1):
+                ws.cell(row=1, column=col, value=header).font = bold
+                widths.append(len(header))
+            for r, row in enumerate(rows, start=2):
+                for col, (key, _) in enumerate(columns, start=1):
+                    value = row.get(key)
+                    if value is None:
+                        continue
+                    cell = ws.cell(row=r, column=col)
+                    if isinstance(value, str):
+                        value = ILLEGAL_CHARACTERS_RE.sub("", value)
+                        cell.value = value
+                        cell.data_type = "s"
+                    elif isinstance(value, date):
+                        cell.value = value
+                        cell.number_format = "dd-mm-yyyy"
+                        value = "dd-mm-yyyy"
+                    else:
+                        cell.value = value
+                    widths[col - 1] = max(widths[col - 1], len(str(value)))
+            for col, width in enumerate(widths, start=1):
+                ws.column_dimensions[get_column_letter(col)].width = min(width + 2, 50)
+            ws.freeze_panes = "A2"
+        wb.save(filepath)
+        log.info(f"Data saved to XLSX: {filepath}")
+        return str(filepath)
 
     def load_json(self, filepath: str) -> Any:
         """
