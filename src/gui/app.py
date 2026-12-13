@@ -2310,6 +2310,10 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.add_log(f"Memulai proses: {self.selected_action.value}")
         self.add_log(f"Tipe Pajak: {self.selected_tax_type.value}")
         self.add_log(self.invoice_filters.describe())
+        masa_warning = self.invoice_filters.masa_warning()
+        if masa_warning:
+            self.add_log(f"PERHATIAN: {masa_warning}")
+            self.notifications.warning(masa_warning)
 
         self.running_process = "extract"
         self.stop_process_requested = False

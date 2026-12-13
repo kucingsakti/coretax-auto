@@ -91,6 +91,24 @@ def test_filename_suffix():
     assert InvoiceFilters().filename_suffix() == ""
 
 
+def test_filename_suffix_month_of_every_year():
+    assert InvoiceFilters("Januari", None).filename_suffix() == "_semua01"
+
+
+def test_masa_warning_when_period_misses_date_range():
+    warning = InvoiceFilters("Januari", "2026", date(2026, 12, 10), date(2026, 12, 11)).masa_warning()
+    assert "Januari 2026" in warning
+    assert InvoiceFilters(None, "2025", date(2026, 12, 10), date(2026, 12, 11)).masa_warning()
+
+
+def test_no_masa_warning_when_period_overlaps_or_is_absent():
+    assert InvoiceFilters("Desember", "2026", date(2026, 12, 10), date(2026, 12, 11)).masa_warning() is None
+    assert InvoiceFilters("Januari", None, date(2025, 12, 30), date(2026, 1, 2)).masa_warning() is None
+    assert InvoiceFilters(None, "2026", date(2026, 12, 10), date(2026, 12, 11)).masa_warning() is None
+    assert InvoiceFilters("Januari", "2026").masa_warning() is None
+    assert InvoiceFilters(None, None, date(2026, 12, 10), date(2026, 12, 11)).masa_warning() is None
+
+
 def test_expected_date_text():
     assert (
         InvoiceFilters(None, None, date(2026, 12, 10), date(2026, 12, 11)).expected_date_text()
@@ -371,3 +389,11 @@ def test_date_picker_that_stays_open_raises(page):
             page.driver, InvoiceFilters(None, None, date(2026, 12, 10), date(2026, 12, 11))
         )
     assert not page.refreshed
+
+
+def test_browser_error_becomes_filter_error(page):
+    from selenium.common.exceptions import WebDriverException
+
+    page.driver.execute_script.side_effect = WebDriverException("chrome not reachable")
+    with pytest.raises(InvoiceFilterError, match="chrome not reachable"):
+        apply_invoice_filters(page.driver, InvoiceFilters())

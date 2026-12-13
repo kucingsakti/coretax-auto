@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Optional, Sequence
 
+from selenium.common.exceptions import WebDriverException
+
 from src.utils.logger import log
 
 BULAN = (
@@ -96,12 +98,32 @@ class InvoiceFilters:
     def filename_suffix(self) -> str:
         suffix = ""
         if self.bulan or self.tahun:
-            tahun = self.tahun or str(datetime.now().year)
+            tahun = self.tahun or "semua"
             bulan = f"{BULAN.index(self.bulan) + 1:02d}" if self.bulan else "00"
             suffix += f"_{tahun}{bulan}"
         if self.tanggal_dari:
             suffix += f"_{self.tanggal_dari:%Y%m%d}-{self.tanggal_sampai:%Y%m%d}"
         return suffix
+
+    def masa_warning(self) -> Optional[str]:
+        """Warning when Masa Pajak/Tahun share no month with the Tanggal Faktur range.
+
+        CoreTax combines the filters, so such a list is usually empty.
+        """
+        if not self.tanggal_dari or not (self.bulan or self.tahun):
+            return None
+        month = BULAN.index(self.bulan) + 1 if self.bulan else None
+        year, current = self.tanggal_dari.year, self.tanggal_dari.month
+        while (year, current) <= (self.tanggal_sampai.year, self.tanggal_sampai.month):
+            if (month is None or current == month) and self.tahun in (None, str(year)):
+                return None
+            year, current = (year + 1, 1) if current == 12 else (year, current + 1)
+        return (
+            f"Masa Pajak {self.bulan or SEMUA} {self.tahun or SEMUA} tidak beririsan dengan "
+            f"Tanggal Faktur {self.tanggal_dari.strftime(DATE_FORMAT)} s.d. "
+            f"{self.tanggal_sampai.strftime(DATE_FORMAT)}, hasil bisa kosong. "
+            f"Pilih '{SEMUA}' di Bulan dan Tahun untuk hanya memfilter Tanggal Faktur."
+        )
 
     def expected_date_text(self) -> str:
         """What CoreTax shows in #TaxInvoiceDate once the range is picked."""
@@ -391,8 +413,16 @@ def apply_invoice_filters(driver, filters: InvoiceFilters, refresh_wait: float =
 
     Every filter is set, so "Semua" (None) clears CoreTax's own default. Raises
     InvoiceFilterError when a filter cannot be set or does not show the
-    requested value afterwards; the list is then not refreshed.
+    requested value afterwards; the list is then not refreshed. Browser errors are
+    raised as InvoiceFilterError too, so callers can show the reason.
     """
+    try:
+        _apply_invoice_filters(driver, filters, refresh_wait)
+    except WebDriverException as e:
+        raise InvoiceFilterError(f"Browser error: {str(e).strip()}") from e
+
+
+def _apply_invoice_filters(driver, filters: InvoiceFilters, refresh_wait: float) -> None:
     state = _wait_for(
         driver, READ_STATE_SCRIPT, lambda s: bool(s and s["period_kind"]), VERIFY_TIMEOUT
     )

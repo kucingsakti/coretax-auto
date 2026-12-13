@@ -459,3 +459,25 @@ def test_create_action_passes_invoice_filters(gui_app):
         assert gui_app.create_action().invoice_filters == gui_app.invoice_filters
     finally:
         gui_app.browser_controller = None
+
+
+def test_start_warns_when_masa_limits_date_range(gui_app, monkeypatch):
+    """Default Masa Pajak (Januari) with an December date range would return nothing."""
+    import src.gui.app as app_module
+
+    monkeypatch.setattr(app_module.threading, "Thread", lambda *a, **k: MagicMock())
+    notifications = gui_app.notifications
+    gui_app.notifications = MagicMock()
+    gui_app.browser_controller = MagicMock(is_running=True)
+    gui_app.bulan_var.set("Januari")
+    gui_app.tahun_var.set("2026")
+    gui_app.tanggal_dari_entry.insert(0, "10-12-2026")
+    try:
+        gui_app.start_process()
+        message = gui_app.notifications.warning.call_args[0][0]
+        assert "Januari 2026" in message
+    finally:
+        gui_app.notifications = notifications
+        gui_app.tanggal_dari_entry.delete(0, "end")
+        gui_app.browser_controller = None
+        gui_app._finish_process("")
