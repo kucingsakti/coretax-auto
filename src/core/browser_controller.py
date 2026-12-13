@@ -225,6 +225,10 @@ class BrowserController:
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--no-sandbox")
         options.add_argument("--disable-gpu")
+        # Keep rendering when another window covers Chrome: a hidden page stalls
+        # PrimeNG overlay animations, so CoreTax filters never open or close.
+        options.add_argument("--disable-backgrounding-occluded-windows")
+        options.add_argument("--disable-features=CalculateNativeWinOcclusion")
         options.add_argument(
             f"user-agent={config.get('browser.user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36')}"
         )

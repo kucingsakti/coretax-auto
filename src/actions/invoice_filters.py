@@ -141,6 +141,10 @@ _TEXT_JS = "var text = function (el) { return el ? el.textContent.replace(/\\s+/
 # {period_kind, selected_months, year, date_text}; period_kind is null when the
 # page has no Masa Pajak filter. The months come from the widget's label, e.g.
 # "November, Desember"; the placeholder "Pilih Masa Pajak" gives [].
+# A hidden page (minimized or, without the launch flags, covered window) renders
+# no frames: PrimeNG overlays stay "ng-animating" and never open or close.
+PAGE_VISIBLE_SCRIPT = "return document.visibilityState === 'visible';"
+
 READ_STATE_SCRIPT = _TEXT_JS + """
     var months = %s;
     var period = document.querySelector('#filterTaxInvoicePeriod');
@@ -190,13 +194,14 @@ READ_PANEL_MONTHS_SCRIPT = _TEXT_JS + """
         panel.querySelectorAll('.p-multiselect-item.p-highlight'), text);
 """
 
-# arguments[0]: month names to click; each click toggles that month
-CLICK_PANEL_MONTHS_SCRIPT = _TEXT_JS + """
-    var wanted = arguments[0];
+# arguments[0]: month name to click, which toggles it. One click per call: of
+# several clicks in one script CoreTax applies only the first.
+CLICK_PANEL_MONTH_SCRIPT = _TEXT_JS + """
     var items = document.querySelectorAll('.p-multiselect-panel .p-multiselect-item');
     for (var i = 0; i < items.length; i++) {
-        if (wanted.indexOf(text(items[i])) !== -1) { items[i].click(); }
+        if (text(items[i]) === arguments[0]) { items[i].click(); return true; }
     }
+    return false;
 """
 
 CLOSE_PANEL_SCRIPT = """
@@ -272,9 +277,15 @@ PICK_DAY_SCRIPT = _TEXT_JS + """
     return false;
 """
 
+# PrimeNG closes the picker on an outside mousedown; CoreTax applies the range on close.
+# Returns true once the picker is gone.
 CLOSE_DATEPICKER_SCRIPT = """
-    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
-    document.body.click();
+    if (document.querySelector('.p-datepicker')) {
+        ['mousedown', 'mouseup', 'click'].forEach(function (type) {
+            document.body.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window}));
+        });
+    }
+    return !document.querySelector('.p-datepicker');
 """
 
 REFRESH_SCRIPT = """
@@ -301,6 +312,20 @@ def _step(driver, script, *args):
     return result
 
 
+def _ensure_page_visible(driver) -> None:
+    """Restore a minimized or covered Chrome window so PrimeNG overlays can animate."""
+    if driver.execute_script(PAGE_VISIBLE_SCRIPT):
+        return
+    log.info("Jendela Chrome tidak terlihat, menampilkan kembali...")
+    driver.minimize_window()
+    driver.maximize_window()
+    if not _wait_for(driver, PAGE_VISIBLE_SCRIPT, bool, STEP_TIMEOUT):
+        raise InvoiceFilterError(
+            "Jendela Chrome tidak terlihat (minimize/tertutup jendela lain), "
+            "filter tidak bisa diterapkan"
+        )
+
+
 def _apply_period(driver, kind: str, bulan: Optional[str]) -> None:
     if kind == "dropdown":
         if bulan is None:
@@ -318,9 +343,12 @@ def _apply_period(driver, kind: str, bulan: Optional[str]) -> None:
     )
     if selected is None:
         raise InvoiceFilterError("Pilihan Masa Pajak tidak terbuka")
-    toggles = months_to_toggle(selected, bulan)
-    if toggles:
-        _step(driver, CLICK_PANEL_MONTHS_SCRIPT, toggles)
+    for _ in range(len(BULAN) + 1):
+        toggles = months_to_toggle(selected or [], bulan)
+        if not toggles:
+            break
+        _step(driver, CLICK_PANEL_MONTH_SCRIPT, toggles[0])
+        selected = driver.execute_script(READ_PANEL_MONTHS_SCRIPT)
     _step(driver, CLOSE_PANEL_SCRIPT)
 
 
@@ -353,7 +381,9 @@ def _apply_date_range(driver, filters: InvoiceFilters) -> None:
     if filters.tanggal_dari:
         for day in (filters.tanggal_dari, filters.tanggal_sampai):
             _pick_date(driver, day)
-    _step(driver, CLOSE_DATEPICKER_SCRIPT)
+    if not _wait_for(driver, CLOSE_DATEPICKER_SCRIPT, bool, STEP_TIMEOUT):
+        raise InvoiceFilterError("Kalender Tanggal Faktur tidak tertutup")
+    time.sleep(STEP_DELAY)
 
 
 def apply_invoice_filters(driver, filters: InvoiceFilters, refresh_wait: float = 5.0) -> None:
@@ -370,6 +400,7 @@ def apply_invoice_filters(driver, filters: InvoiceFilters, refresh_wait: float =
         raise InvoiceFilterError("Filter Masa Pajak tidak ditemukan di halaman")
 
     log.info(f"Menerapkan filter: {filters.describe()}")
+    _ensure_page_visible(driver)
     _apply_period(driver, state["period_kind"], filters.bulan)
     _step(driver, SET_YEAR_SCRIPT, filters.tahun or "")
     _apply_date_range(driver, filters)

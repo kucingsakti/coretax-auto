@@ -14,6 +14,13 @@ def test_build_options_is_uc_compatible():
     assert opts.experimental_options["prefs"]["download.default_directory"].endswith(str(Path("data/pdf")))
 
 
+def test_build_options_keeps_covered_window_rendering():
+    """A covered Chrome window turns the page hidden and stalls PrimeNG overlays."""
+    args = BrowserController()._build_options(headless=False).arguments
+    assert "--disable-backgrounding-occluded-windows" in args
+    assert "--disable-features=CalculateNativeWinOcclusion" in args
+
+
 def test_each_attempt_gets_fresh_options():
     bc = BrowserController()
     assert bc._build_options(False) is not bc._build_options(False)

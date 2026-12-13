@@ -126,11 +126,14 @@ class FakeFilterPage:
     Answers driver.execute_script() for the module's script constants the way the
     live page behaves (checked 2026-12-13): the multiselect toggles a clicked month,
     the date picker's year view shows one decade, and a third day click starts a new
-    range.
+    range. The page is visible unless the test hides it; restoring the window
+    (minimize then maximize) shows it again unless stays_hidden. The date picker
+    closes on an outside mousedown unless stuck_picker.
     """
 
     def __init__(self, kind="multiselect", selected=(), year="", picks=(),
-                 cursor_decade=2020, ignore_year=False):
+                 cursor_decade=2020, ignore_year=False, visible=True,
+                 stays_hidden=False, stuck_picker=False):
         self.kind = kind
         self.selected = list(selected)
         self.year = year
@@ -141,9 +144,17 @@ class FakeFilterPage:
         self.picker_open = False
         self.view = None
         self.cursor = None  # (year, month) shown in the day view
+        self.visible = visible
+        self.stays_hidden = stays_hidden
+        self.stuck_picker = stuck_picker
         self.refreshed = False
         self.driver = MagicMock()
         self.driver.execute_script.side_effect = self.run
+        self.driver.maximize_window.side_effect = self.restore_window
+
+    def restore_window(self):
+        if not self.stays_hidden:
+            self.visible = True
 
     def years(self):
         return list(range(self.cursor_decade, self.cursor_decade + 10))
@@ -153,12 +164,13 @@ class FakeFilterPage:
 
     def run(self, script, *args):
         handlers = {
+            mod.PAGE_VISIBLE_SCRIPT: lambda: self.visible,
             mod.READ_STATE_SCRIPT: self.read_state,
             mod.OPEN_PERIOD_SCRIPT: self.open_period,
             mod.CLEAR_DROPDOWN_SCRIPT: self.clear_dropdown,
             mod.PICK_DROPDOWN_ITEM_SCRIPT: self.pick_dropdown_item,
             mod.READ_PANEL_MONTHS_SCRIPT: self.read_panel_months,
-            mod.CLICK_PANEL_MONTHS_SCRIPT: self.click_panel_months,
+            mod.CLICK_PANEL_MONTH_SCRIPT: self.click_panel_month,
             mod.CLOSE_PANEL_SCRIPT: self.close_panel,
             mod.SET_YEAR_SCRIPT: self.set_year,
             mod.OPEN_DATEPICKER_SCRIPT: self.open_datepicker,
@@ -184,6 +196,7 @@ class FakeFilterPage:
         }
 
     def open_period(self):
+        assert self.visible, "hidden page: PrimeNG overlays never finish animating"
         self.panel_open = True
 
     def clear_dropdown(self):
@@ -200,13 +213,13 @@ class FakeFilterPage:
         assert self.kind == "multiselect" and self.panel_open
         return list(self.selected)
 
-    def click_panel_months(self, months):
+    def click_panel_month(self, month):
         assert self.panel_open
-        for month in months:
-            if month in self.selected:
-                self.selected.remove(month)
-            else:
-                self.selected.append(month)
+        if month in self.selected:
+            self.selected.remove(month)
+        else:
+            self.selected.append(month)
+        return True
 
     def close_panel(self):
         self.panel_open = False
@@ -256,10 +269,13 @@ class FakeFilterPage:
         return True
 
     def close_datepicker(self):
-        self.picker_open = False
-        self.view = None
+        if not self.stuck_picker:
+            self.picker_open = False
+            self.view = None
+        return not self.picker_open
 
     def refresh(self):
+        assert not self.picker_open, "CoreTax applies the date range when the picker closes"
         self.refreshed = True
         return True
 
@@ -332,3 +348,26 @@ def test_missing_period_filter_raises(page):
     page.kind = None
     with pytest.raises(InvoiceFilterError, match="Filter Masa Pajak tidak ditemukan"):
         apply_invoice_filters(page.driver, InvoiceFilters())
+
+
+def test_hidden_window_is_restored_before_filtering(page):
+    page.visible = False
+    apply_invoice_filters(page.driver, InvoiceFilters("Januari", "2026"))
+    page.driver.minimize_window.assert_called_once()
+    assert page.selected == ["Januari"] and page.refreshed
+
+
+def test_window_that_stays_hidden_raises(page):
+    page.visible, page.stays_hidden = False, True
+    with pytest.raises(InvoiceFilterError, match="Jendela Chrome"):
+        apply_invoice_filters(page.driver, InvoiceFilters())
+    assert not page.refreshed
+
+
+def test_date_picker_that_stays_open_raises(page):
+    page.stuck_picker = True
+    with pytest.raises(InvoiceFilterError, match="Kalender Tanggal Faktur"):
+        apply_invoice_filters(
+            page.driver, InvoiceFilters(None, None, date(2026, 12, 10), date(2026, 12, 11))
+        )
+    assert not page.refreshed
