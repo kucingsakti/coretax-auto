@@ -1414,6 +1414,20 @@ class CoreTaxAutoGUI(ctk.CTk):
             text_color="gray",
         ).pack(anchor="w")
 
+        # Impersonate the represented company after login (global, not per account)
+        self.auto_impersonate_var = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(
+            form_frame,
+            text="Impersonate otomatis",
+            variable=self.auto_impersonate_var,
+        ).pack(anchor="w", pady=(12, 4))
+        ctk.CTkLabel(
+            form_frame,
+            text="Setelah login, pilih akun kedua (akun perwakilan) di menu profil kanan atas",
+            font=ctk.CTkFont(size=10),
+            text_color="gray",
+        ).pack(anchor="w")
+
         self._section_label(container, "Pengaturan Browser")
         browser_frame = ctk.CTkFrame(container, fg_color="transparent")
         browser_frame.pack(fill="x", padx=20, pady=(0, 15))
@@ -1456,6 +1470,9 @@ class CoreTaxAutoGUI(ctk.CTk):
 
             self.auto_submit_login_var.set(
                 bool(config.get("coretax.auto_submit_login", False))
+            )
+            self.auto_impersonate_var.set(
+                bool(config.get("coretax.auto_impersonate", True))
             )
 
             version_main = normalize_version_main(config.get("browser.version_main"))
@@ -1541,6 +1558,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             # Update memory config
             config.set("coretax.selected_account", current_account_name)
             config.set("coretax.auto_submit_login", bool(self.auto_submit_login_var.get()))
+            config.set("coretax.auto_impersonate", bool(self.auto_impersonate_var.get()))
             config.set("browser.version_main", version_main_value)
 
             accounts = config.get("coretax.accounts", [])

@@ -89,6 +89,43 @@ class BrowserController:
     ALTCHA_RENDER_TIMEOUT = 10.0
     LOGIN_RELOAD_ATTEMPTS = 3
 
+    # CoreTax home page (home-portal/id-ID/), checked 2026-12: the profile button in
+    # the top-right corner shows the active account's .tw-profile-npwp and
+    # .tw-profile-name. It opens .tw-profile-menu, whose button.tw-pm-imp-item list
+    # holds the login account first ("Akun Utama"), then the companies it represents
+    # ("Akun Perwakilan"). Clicking an item reloads the portal as that account. The
+    # list keeps this order while impersonating.
+    PROFILE_BUTTON_SELECTOR = ".tw-profile-wrap button.tw-profilebtn-wide"
+    IMPERSONATE_ITEM_SELECTOR = ".tw-profile-menu .tw-pm-imp-item"
+    # Returns null until the home page shows the profile button, then
+    # {npwp, name, items: [{name, npwp}, ...]} for the active account and the list.
+    IMPERSONATE_STATE_SCRIPT = """
+        var button = document.querySelector('.tw-profile-wrap button.tw-profilebtn-wide');
+        if (!button) { return null; }
+        var text = function (el) { return el ? el.textContent.replace(/\\s+/g, ' ').trim() : ''; };
+        var items = Array.prototype.map.call(
+            document.querySelectorAll('.tw-profile-menu .tw-pm-imp-item'),
+            function (item) {
+                return {
+                    name: text(item.querySelector('.tw-pm-imp-name')),
+                    npwp: text(item.querySelector('.tw-pm-imp-sub'))
+                };
+            }
+        );
+        return {
+            npwp: text(button.querySelector('.tw-profile-npwp')),
+            name: text(button.querySelector('.tw-profile-name')),
+            items: items
+        };
+    """
+    CLICK_SCRIPT = "arguments[0].click();"
+    # The representative account is the second entry of the impersonate list
+    IMPERSONATE_TARGET_INDEX = 1
+    # Long enough for the user to finish a manual login
+    MAIN_PAGE_TIMEOUT = 180.0
+    IMPERSONATE_LIST_TIMEOUT = 10.0
+    IMPERSONATE_SWITCH_TIMEOUT = 60.0
+
     def __init__(self):
         """Initialize browser controller"""
         self.driver: Optional[webdriver.Chrome] = None
@@ -384,10 +421,22 @@ class BrowserController:
 
     def auto_login(self) -> bool:
         """
-        Auto-navigate to CoreTax and fill login credentials
+        Auto-navigate to CoreTax, fill login credentials and, once the home page
+        opens, impersonate the representative account (coretax.auto_impersonate).
 
         Returns:
-            bool: True if auto-login process successful
+            bool: True if auto-login process successful. A failed impersonation is
+            only logged and does not make this False.
+        """
+        logged_in = self._open_login_page()
+        if logged_in and config.get("coretax.auto_impersonate", True):
+            self._impersonate_company()
+        return logged_in
+
+    def _open_login_page(self) -> bool:
+        """Navigate to the CoreTax login page and fill (and optionally submit) it.
+
+        Returns False only when the page cannot be opened or the form cannot be filled.
         """
         try:
             # Get URLs and credentials from config
@@ -579,6 +628,77 @@ class BrowserController:
             if time.monotonic() >= deadline:
                 return False
             time.sleep(self.LOGIN_POLL_INTERVAL)
+
+    def _impersonate_company(self) -> bool:
+        """Impersonate the second account of the profile menu's impersonate list.
+
+        Waits for the home page first, so a manual login has time to finish.
+        Returns True when the portal runs as that account (including when it already
+        did), False when the page, the account or the switch is missing.
+        """
+        log.info("Menunggu halaman utama CoreTax untuk impersonate...")
+        state = self._wait_for_portal_state(
+            lambda s: s is not None, self.MAIN_PAGE_TIMEOUT
+        )
+        if state is None:
+            log.warning("Halaman utama CoreTax belum terbuka; impersonate dilewati")
+            return False
+
+        state = self._wait_for_portal_state(
+            lambda s: s is not None and len(s["items"]) > self.IMPERSONATE_TARGET_INDEX,
+            self.IMPERSONATE_LIST_TIMEOUT,
+        ) or state
+        if len(state["items"]) <= self.IMPERSONATE_TARGET_INDEX:
+            log.warning(
+                f"Akun {state['name']} ({state['npwp']}) tidak punya akun perwakilan "
+                "untuk di-impersonate"
+            )
+            return False
+
+        target = state["items"][self.IMPERSONATE_TARGET_INDEX]
+        label = f"{target['name']} ({target['npwp']})"
+        if state["npwp"] == target["npwp"]:
+            log.info(f"Sudah impersonate sebagai {label}")
+            return True
+
+        log.info(f"Impersonate ke {label}...")
+        try:
+            self.driver.find_element(By.CSS_SELECTOR, self.PROFILE_BUTTON_SELECTOR).click()
+            items = self.driver.find_elements(By.CSS_SELECTOR, self.IMPERSONATE_ITEM_SELECTOR)
+            # A script click works whether or not the menu has finished opening
+            self.driver.execute_script(self.CLICK_SCRIPT, items[self.IMPERSONATE_TARGET_INDEX])
+        except Exception as e:
+            log.warning(f"Gagal membuka menu impersonate: {e}")
+            return False
+
+        switched = self._wait_for_portal_state(
+            lambda s: s is not None and s["npwp"] == target["npwp"],
+            self.IMPERSONATE_SWITCH_TIMEOUT,
+        )
+        if switched is None:
+            log.warning(f"Impersonate ke {label} belum berhasil; pilih akun secara manual")
+            return False
+        log.info(f"Berhasil impersonate sebagai {label}")
+        return True
+
+    def _wait_for_portal_state(self, accept, timeout: float) -> Optional[dict]:
+        """Poll IMPERSONATE_STATE_SCRIPT until accept(state) holds.
+
+        Returns the accepted state, or None on timeout or when the browser closes.
+        Script errors (the portal reloads while switching accounts) count as no state.
+        """
+        deadline = time.monotonic() + timeout
+        while self.is_running and self.driver is not None:
+            try:
+                state = self.driver.execute_script(self.IMPERSONATE_STATE_SCRIPT)
+            except Exception:
+                state = None
+            if accept(state):
+                return state
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(self.LOGIN_POLL_INTERVAL)
+        return None
 
     def wait_for_element(
         self, selector: str, by: By = By.CSS_SELECTOR, timeout: int = 30

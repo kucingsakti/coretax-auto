@@ -23,6 +23,8 @@ class FakeConfig:
             "coretax.selected_account": "Default",
             "coretax.accounts": [{"name": "Default", "username": username, "password": password}],
             "coretax.auto_submit_login": auto_submit,
+            # Impersonation after login is covered by test_impersonate.py
+            "coretax.auto_impersonate": False,
         }
 
     def get(self, key, default=None):

@@ -171,6 +171,9 @@ class Config:
                 "selected_account": "Default",
                 # Tick ALTCHA's 'Saya bukan robot' and click 'Masuk' once it verifies
                 "auto_submit_login": False,
+                # After login, switch to the second account of the profile menu's
+                # impersonate list (the company the login account represents)
+                "auto_impersonate": True,
             }
         }
         log.info("Loaded default configuration")
