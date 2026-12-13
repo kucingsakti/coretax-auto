@@ -6,8 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from datetime import date
+from unittest.mock import MagicMock
+
 from src import __version__
-from src.models.enums import ActionType
+from src.actions.invoice_filters import InvoiceFilters
+from src.models.enums import ActionType, TaxType
 
 
 def pump(app, until, timeout=3.0):
@@ -426,3 +430,32 @@ def test_settings_save_refused_when_config_unreadable(gui_app, monkeypatch, isol
     gui_app.save_settings()
     assert "tidak bisa dibaca" in gui_app.log_panel.preview_label.cget("text")
     assert not isolated_settings.exists()
+
+
+def test_period_dropdowns_offer_semua(gui_app):
+    assert gui_app.bulan_dropdown.cget("values")[0] == "Semua"
+    assert gui_app.tahun_dropdown.cget("values")[0] == "Semua"
+    assert "Semua" not in gui_app.bulan_options  # Cek Import tetap tanpa "Semua"
+
+
+def test_invalid_invoice_date_blocks_start(gui_app):
+    gui_app.browser_controller = MagicMock(is_running=True)
+    gui_app.tanggal_dari_entry.insert(0, "31-02-2026")
+    try:
+        gui_app.start_process()
+        assert gui_app.running_process is None
+        assert "tidak valid" in gui_app.log_panel.preview_label.cget("text")
+    finally:
+        gui_app.tanggal_dari_entry.delete(0, "end")
+        gui_app.browser_controller = None
+
+
+def test_create_action_passes_invoice_filters(gui_app):
+    gui_app.browser_controller = MagicMock()
+    gui_app.selected_tax_type = TaxType.PAJAK_MASUKAN
+    gui_app.selected_action = ActionType.GET_DATA_JSON
+    gui_app.invoice_filters = InvoiceFilters(None, "2026", date(2026, 12, 10), date(2026, 12, 11))
+    try:
+        assert gui_app.create_action().invoice_filters == gui_app.invoice_filters
+    finally:
+        gui_app.browser_controller = None

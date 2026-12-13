@@ -21,6 +21,7 @@ from src.actions.download_xlsx import DownloadXLSXAction
 from src.actions.download_xml_monitoring import DownloadXMLMonitoringAction
 from src.actions.get_data import GetDataAction
 from src.actions.get_detail_data import GetDetailDataAction
+from src.actions.invoice_filters import SEMUA, InvoiceFilters
 from src.actions.offline_bulk_rename_pdf import OfflineBulkRenamePDFAction
 from src.core.browser_controller import BrowserController
 from src.core.config import ConfigSaveRefused, config, normalize_version_main
@@ -92,6 +93,8 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.browser_controller: Optional[BrowserController] = None
         self.selected_tax_type: Optional[TaxType] = None
         self.selected_action: Optional[ActionType] = None
+        # Masa Pajak / Tanggal Faktur of the running process, set by start_process
+        self.invoice_filters = InvoiceFilters()
 
         # Control flags
         self.browser_running = False
@@ -281,10 +284,12 @@ class CoreTaxAutoGUI(ctk.CTk):
             "Januari", "Februari", "Maret", "April", "Mei", "Juni",
             "Juli", "Agustus", "September", "Oktober", "November", "Desember",
         ]
+        # "Semua" clears CoreTax's period filter; Cek Import keeps bulan_options
+        self.filter_bulan_options = [SEMUA, *self.bulan_options]
         self.bulan_var = ctk.StringVar(value=self.bulan_options[0])
         self.bulan_dropdown = ctk.CTkComboBox(
             masa_pajak_frame,
-            values=self.bulan_options,
+            values=self.filter_bulan_options,
             variable=self.bulan_var,
             width=130,
             font=ctk.CTkFont(size=12),
@@ -295,15 +300,35 @@ class CoreTaxAutoGUI(ctk.CTk):
         self.tahun_options = [
             str(year) for year in range(current_year, current_year - 5, -1)
         ]
+        self.filter_tahun_options = [SEMUA, *self.tahun_options]
         self.tahun_var = ctk.StringVar(value=str(current_year))
         self.tahun_dropdown = ctk.CTkComboBox(
             masa_pajak_frame,
-            values=self.tahun_options,
+            values=self.filter_tahun_options,
             variable=self.tahun_var,
             width=90,
             font=ctk.CTkFont(size=12),
         )
         self.tahun_dropdown.pack(side="left")
+
+        # Tax invoice date range; both optional, one filled date is a one-day range
+        self._section_label(settings_frame, "Tanggal Faktur Pajak")
+        tanggal_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
+        tanggal_frame.pack(fill="x", padx=20)
+        ctk.CTkLabel(tanggal_frame, text="Dari", font=ctk.CTkFont(size=12)).pack(
+            side="left", padx=(0, 6)
+        )
+        self.tanggal_dari_entry = ctk.CTkEntry(
+            tanggal_frame, width=120, placeholder_text="dd-mm-yyyy"
+        )
+        self.tanggal_dari_entry.pack(side="left", padx=(0, 12))
+        ctk.CTkLabel(tanggal_frame, text="Sampai", font=ctk.CTkFont(size=12)).pack(
+            side="left", padx=(0, 6)
+        )
+        self.tanggal_sampai_entry = ctk.CTkEntry(
+            tanggal_frame, width=120, placeholder_text="dd-mm-yyyy"
+        )
+        self.tanggal_sampai_entry.pack(side="left")
 
         # Action, grouped. Radios store ActionType.value; only the text is translated.
         self._section_label(settings_frame, "Aksi")
@@ -2246,6 +2271,20 @@ class CoreTaxAutoGUI(ctk.CTk):
         elif not self._refuse_if_busy():
             self.start_process()
 
+    def _read_invoice_filters(self) -> Optional[InvoiceFilters]:
+        """Masa Pajak and Tanggal Faktur from the CoreTax tab; None (and an error shown) if invalid."""
+        try:
+            return InvoiceFilters.from_inputs(
+                self.bulan_var.get(),
+                self.tahun_var.get(),
+                self.tanggal_dari_entry.get(),
+                self.tanggal_sampai_entry.get(),
+            )
+        except ValueError as e:
+            self.notifications.error(str(e))
+            self.add_log(f"ERROR: {e}")
+            return None
+
     def start_process(self):
         """Start automation process"""
         if not self.browser_controller or not self.browser_controller.is_running:
@@ -2253,6 +2292,11 @@ class CoreTaxAutoGUI(ctk.CTk):
             return
 
         # Get selections
+        filters = self._read_invoice_filters()
+        if filters is None:
+            return
+        self.invoice_filters = filters
+
         tax_type_value = self.tax_type_var.get()
         action_value = self.action_var.get()
 
@@ -2265,7 +2309,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         self.add_log(f"Memulai proses: {self.selected_action.value}")
         self.add_log(f"Tipe Pajak: {self.selected_tax_type.value}")
-        self.add_log(f"Masa Pajak: {self.bulan_var.get()} {self.tahun_var.get()}")
+        self.add_log(self.invoice_filters.describe())
 
         self.running_process = "extract"
         self.stop_process_requested = False
@@ -2333,17 +2377,21 @@ class CoreTaxAutoGUI(ctk.CTk):
         """Create action instance based on selection"""
         page = self.browser_controller.get_page()
 
-        # Get selected masa pajak
-        selected_bulan = self.bulan_var.get()
-        selected_tahun = self.tahun_var.get()
+        # Filters read and checked by start_process; None means "Semua"
+        filters = self.invoice_filters
+        filter_kwargs = dict(
+            masa_pajak_bulan=filters.bulan,
+            masa_pajak_tahun=filters.tahun,
+            tanggal_faktur_dari=filters.tanggal_dari,
+            tanggal_faktur_sampai=filters.tanggal_sampai,
+        )
 
         if self.selected_action == ActionType.DOWNLOAD_PDF:
             return DownloadPDFAction(
                 self.selected_tax_type,
                 page,
                 browser_controller=self.browser_controller,
-                masa_pajak_bulan=selected_bulan,
-                masa_pajak_tahun=selected_tahun,
+                **filter_kwargs,
                 mode=self.mode_var.get(),
             )
 
@@ -2353,8 +2401,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 page,
                 output_format="json",
                 browser_controller=self.browser_controller,
-                masa_pajak_bulan=selected_bulan,
-                masa_pajak_tahun=selected_tahun,
+                **filter_kwargs,
             )
 
         elif self.selected_action == ActionType.GET_DATA_XLSX:
@@ -2363,8 +2410,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 page,
                 output_format="xlsx",
                 browser_controller=self.browser_controller,
-                masa_pajak_bulan=selected_bulan,
-                masa_pajak_tahun=selected_tahun,
+                **filter_kwargs,
             )
 
         elif self.selected_action == ActionType.GET_DETAIL_DATA_JSON:
@@ -2388,8 +2434,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 self.selected_tax_type,
                 page,
                 browser_controller=self.browser_controller,
-                masa_pajak_bulan=selected_bulan,
-                masa_pajak_tahun=selected_tahun,
+                **filter_kwargs,
                 mode=self.mode_var.get(),
             )
 
@@ -2398,8 +2443,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 self.selected_tax_type,
                 page,
                 browser_controller=self.browser_controller,
-                masa_pajak_bulan=selected_bulan,
-                masa_pajak_tahun=selected_tahun,
+                **filter_kwargs,
                 mode=self.mode_var.get(),
             )
 
