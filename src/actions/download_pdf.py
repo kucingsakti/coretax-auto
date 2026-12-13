@@ -14,6 +14,7 @@ from selenium.webdriver.common.by import By
 
 from src.actions.base_action import BaseAction
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
+from src.actions.pdf_api import sanitize_part
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
 from src.utils.download_watch import (
@@ -714,11 +715,4 @@ class DownloadPDFAction(BaseAction):
 
     def _sanitize_filename(self, text: str) -> str:
         """Sanitize text for use in filename"""
-        if not text: return "unknown"
-        # Replace invalid characters with underscore
-        sanitized = re.sub(r'[<>:"/\\|?*]', '_', text)
-        # Remove whitespace/newlines and trim
-        sanitized = sanitized.replace('\n', ' ').replace('\r', '').strip()
-        # Collapse multiple spaces/underscores
-        sanitized = re.sub(r'[\s_]+', '_', sanitized)
-        return sanitized
+        return sanitize_part(text)
