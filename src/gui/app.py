@@ -200,6 +200,29 @@ class CoreTaxAutoGUI(ctk.CTk):
         # Start every tab from one consistent browser state
         self._set_browser_state("idle")
 
+    def _filter_checkbox(self, parent, text: str, variable) -> ctk.CTkCheckBox:
+        """A section title that turns its filter on and off."""
+        check = ctk.CTkCheckBox(
+            parent,
+            text=text,
+            variable=variable,
+            command=self._update_filter_inputs,
+            font=ctk.CTkFont(size=14, weight="bold"),
+        )
+        check.pack(anchor="w", padx=20, pady=(14, 6))
+        return check
+
+    def _update_filter_inputs(self):
+        """Grey out the inputs of an unchecked filter."""
+        if not hasattr(self, "tanggal_sampai_entry"):
+            return
+        masa = "normal" if self.masa_filter_var.get() else "disabled"
+        tanggal = "normal" if self.tanggal_filter_var.get() else "disabled"
+        self.bulan_dropdown.configure(state=masa)
+        self.tahun_dropdown.configure(state=masa)
+        self.tanggal_dari_entry.configure(state=tanggal)
+        self.tanggal_sampai_entry.configure(state=tanggal)
+
     def _section_label(self, parent, text: str) -> ctk.CTkLabel:
         label = ctk.CTkLabel(parent, text=text, font=ctk.CTkFont(size=14, weight="bold"))
         label.pack(anchor="w", padx=20, pady=(14, 6))
@@ -214,7 +237,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         bar_buttons = ctk.CTkFrame(bar, fg_color="transparent")
         bar_buttons.pack(fill="x", padx=15, pady=(12, 6))
 
-        self.use_proxy_var = ctk.BooleanVar(value=True)
+        self.use_proxy_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
             bar_buttons,
             text="Gunakan proxy",
@@ -275,8 +298,9 @@ class CoreTaxAutoGUI(ctk.CTk):
                 font=ctk.CTkFont(size=12),
             ).pack(side="left", padx=(0, 20))
 
-        # Tax period
-        self._section_label(settings_frame, "Masa Pajak")
+        # Tax period; an unchecked filter means "Semua"
+        self.masa_filter_var = ctk.BooleanVar(value=False)
+        self.masa_filter_check = self._filter_checkbox(settings_frame, "Masa Pajak", self.masa_filter_var)
         masa_pajak_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
         masa_pajak_frame.pack(fill="x", padx=20)
 
@@ -311,8 +335,11 @@ class CoreTaxAutoGUI(ctk.CTk):
         )
         self.tahun_dropdown.pack(side="left")
 
-        # Tax invoice date range; both optional, one filled date is a one-day range
-        self._section_label(settings_frame, "Tanggal Faktur Pajak")
+        # Tax invoice date range; one filled date is a one-day range
+        self.tanggal_filter_var = ctk.BooleanVar(value=True)
+        self.tanggal_filter_check = self._filter_checkbox(
+            settings_frame, "Tanggal Faktur Pajak", self.tanggal_filter_var
+        )
         tanggal_frame = ctk.CTkFrame(settings_frame, fg_color="transparent")
         tanggal_frame.pack(fill="x", padx=20)
         ctk.CTkLabel(tanggal_frame, text="Dari", font=ctk.CTkFont(size=12)).pack(
@@ -329,6 +356,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             tanggal_frame, width=120, placeholder_text="dd-mm-yyyy"
         )
         self.tanggal_sampai_entry.pack(side="left")
+        self._update_filter_inputs()
 
         # Action, grouped. Radios store ActionType.value; only the text is translated.
         self._section_label(settings_frame, "Aksi")
@@ -400,7 +428,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         bar_buttons = ctk.CTkFrame(bar, fg_color="transparent")
         bar_buttons.pack(fill="x", padx=15, pady=(12, 4))
 
-        self.use_proxy_var_nik = ctk.BooleanVar(value=True)
+        self.use_proxy_var_nik = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
             bar_buttons,
             text="Gunakan proxy",
@@ -814,7 +842,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         bar_buttons = ctk.CTkFrame(bar, fg_color="transparent")
         bar_buttons.pack(fill="x", padx=15, pady=12)
 
-        self.use_proxy_import_var = ctk.BooleanVar(value=True)
+        self.use_proxy_import_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
             bar_buttons,
             text="Gunakan proxy",
@@ -2272,13 +2300,22 @@ class CoreTaxAutoGUI(ctk.CTk):
             self.start_process()
 
     def _read_invoice_filters(self) -> Optional[InvoiceFilters]:
-        """Masa Pajak and Tanggal Faktur from the CoreTax tab; None (and an error shown) if invalid."""
+        """Masa Pajak and Tanggal Faktur from the CoreTax tab; None (and an error shown) if invalid.
+
+        An unchecked filter is "Semua", whatever its inputs hold.
+        """
+        masa_on = self.masa_filter_var.get()
+        tanggal_on = self.tanggal_filter_var.get()
+        dari = self.tanggal_dari_entry.get() if tanggal_on else ""
+        sampai = self.tanggal_sampai_entry.get() if tanggal_on else ""
         try:
+            if tanggal_on and not dari.strip() and not sampai.strip():
+                raise ValueError("Isi Tanggal Faktur Dari/Sampai, atau matikan filternya")
             return InvoiceFilters.from_inputs(
-                self.bulan_var.get(),
-                self.tahun_var.get(),
-                self.tanggal_dari_entry.get(),
-                self.tanggal_sampai_entry.get(),
+                self.bulan_var.get() if masa_on else SEMUA,
+                self.tahun_var.get() if masa_on else SEMUA,
+                dari,
+                sampai,
             )
         except ValueError as e:
             self.notifications.error(str(e))
