@@ -41,7 +41,10 @@ PDF_MENUS = {
     ),
 }
 
-NAME_MAX = 80  # counterparty name characters in a file name, keeps paths short on Windows
+# Characters of a free-text file name component. Pajak Masukan references can hold
+# 200+ characters, which pushed paths past Windows' 260-character limit.
+NAME_MAX = 50
+REFERENCE_MAX = 50
 NO_DATE_FOLDER = "tanpa-tanggal"
 UNKNOWN = "unknown"
 
@@ -59,6 +62,11 @@ def sanitize_part(text: Optional[str]) -> str:
     sanitized = sanitized.replace("\n", " ").replace("\r", "").strip()
     sanitized = re.sub(r"[\s_]+", "_", sanitized).strip("_")
     return sanitized or UNKNOWN
+
+
+def capped_part(text: Optional[str], limit: int) -> str:
+    """sanitize_part cut to `limit` characters."""
+    return sanitize_part(text)[:limit].rstrip("_") or UNKNOWN
 
 
 def _parse_date(text: Optional[str]) -> Optional[datetime]:
@@ -103,8 +111,10 @@ def pdf_target(record: dict, tax_type: TaxType, base_dir: Path) -> Path:
     folder = parsed.strftime("%Y-%m-%d") if parsed else NO_DATE_FOLDER
     tanggal = parsed.strftime("%d-%m-%Y") if parsed else UNKNOWN
     is_return = menu.letter_field == "ReturnNumber"
-    referensi = sanitize_part(record.get("ReturnNumber") if is_return else record.get("Reference"))
-    nama = sanitize_part(record.get(menu.name_field))[:NAME_MAX].rstrip("_") or UNKNOWN
+    referensi = capped_part(
+        record.get("ReturnNumber") if is_return else record.get("Reference"), REFERENCE_MAX
+    )
+    nama = capped_part(record.get(menu.name_field), NAME_MAX)
     nomor = sanitize_part(record.get("TaxInvoiceNumber"))
     return Path(base_dir) / menu.folder / folder / f"{menu.prefix}-{referensi}-{tanggal}-{nama}-{nomor}.pdf"
 

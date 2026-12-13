@@ -18,7 +18,10 @@ from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, appl
 from src.actions.pdf_api import (
     DOWNLOAD_BATCH,
     LIST_PAGE_ROWS,
+    NAME_MAX,
+    REFERENCE_MAX,
     CoreTaxPdfApi,
+    capped_part,
     date_folder,
     download_body,
     menu_for,
@@ -579,9 +582,9 @@ class DownloadPDFAction(BaseAction):
                 nomor_faktur_pajak = nofp_match.group(1)
 
             # Sanitize components
-            referensi = self._sanitize_filename(referensi)
+            referensi = capped_part(referensi, REFERENCE_MAX)
             tanggal = self._sanitize_filename(tanggal)
-            nama = self._sanitize_filename(nama_lawan_transaksi) if nama_lawan_transaksi else "unknown"
+            nama = capped_part(nama_lawan_transaksi, NAME_MAX)
             nofp = self._sanitize_filename(nomor_faktur_pajak) if nomor_faktur_pajak else "unknown"
             
             # Construct new filename

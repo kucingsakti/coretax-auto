@@ -255,3 +255,10 @@ def test_navigation_click_intercepted_falls_back_to_js(pdf_action, monkeypatch):
 
     assert pdf_action._navigate_and_filter() is True
     pdf_action.driver.execute_script.assert_any_call("arguments[0].click();", item)
+
+
+def test_rename_file_caps_long_reference_and_name(pdf_action, tmp_path):
+    src = tmp_path / "x.pdf"
+    src.write_bytes(b"%PDF")
+    out = pdf_action._rename_file(src, "R" * 200, "11-12-2026", "N" * 200, "F")
+    assert out.name == f"pk-{'R' * 50}-11-12-2026-{'N' * 50}-F.pdf"

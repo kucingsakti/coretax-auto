@@ -97,7 +97,16 @@ def test_pdf_target_sanitizes_and_caps_name(tmp_path):
     record = {**PK, "BuyerTaxpayerNameClear": 'PT A/B:C "D" ' + "X" * 300}
     name = pdf_target(record, TaxType.PAJAK_KELUARAN, tmp_path).name
     nama = name.split("-11-12-2026-")[1].rsplit("-04002600532602684", 1)[0]
-    assert nama.startswith("PT_A_B_C_D_") and len(nama) == 80
+    assert nama.startswith("PT_A_B_C_D_") and len(nama) == 50
+
+
+def test_pdf_target_caps_long_reference(tmp_path):
+    """Pajak Masukan references can be free text of 200+ characters (seen live 2026-12-13)."""
+    reference = "INVOICE NO 8700079456 - FAKTUR PAJAK BERLAKU INVOICE " + "Y" * 200
+    target = pdf_target({**PK, "Reference": reference}, TaxType.PAJAK_KELUARAN, tmp_path)
+    referensi = target.name[len("pk-"):].split("-11-12-2026-")[0]
+    assert referensi.startswith("INVOICE_NO_8700079456_") and len(referensi) == 50
+    assert len(target.name) <= 150
 
 
 @pytest.mark.parametrize(
