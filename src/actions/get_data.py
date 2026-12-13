@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 from selenium.webdriver.common.by import By
 
 from src.actions.base_action import BaseAction
+from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
 from src.core.config import config
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
@@ -24,6 +25,8 @@ class GetDataAction(BaseAction):
         browser_controller=None,
         masa_pajak_bulan: str = None,
         masa_pajak_tahun: str = None,
+        tanggal_faktur_dari=None,
+        tanggal_faktur_sampai=None,
     ):
         """
         Initialize get data action
@@ -35,6 +38,10 @@ class GetDataAction(BaseAction):
             browser_controller: BrowserController instance for network tracking
             masa_pajak_bulan: Bulan masa pajak (e.g., "Januari", "Februari", etc.)
             masa_pajak_tahun: Tahun masa pajak (e.g., "2025")
+            tanggal_faktur_dari: First Tanggal Faktur Pajak (date) of the range, or None
+            tanggal_faktur_sampai: Last Tanggal Faktur Pajak (date) of the range, or None
+
+        None means "Semua": the filter is cleared on the CoreTax page.
         """
         super().__init__(tax_type, driver)
         self.output_format = output_format.lower()
@@ -42,6 +49,19 @@ class GetDataAction(BaseAction):
         self.browser_controller = browser_controller
         self.masa_pajak_bulan = masa_pajak_bulan
         self.masa_pajak_tahun = masa_pajak_tahun
+        self.invoice_filters = InvoiceFilters(
+            masa_pajak_bulan, masa_pajak_tahun, tanggal_faktur_dari, tanggal_faktur_sampai
+        )
+
+    def _apply_filters(self) -> bool:
+        """Apply the invoice filters on the open list and refresh it; False on failure."""
+        try:
+            apply_invoice_filters(self.driver, self.invoice_filters)
+            return True
+        except InvoiceFilterError as e:
+            log.error(f"Failed to apply filters: {e}")
+            self.update_progress(f"ERROR: Gagal menerapkan filter: {e}", 0)
+            return False
 
     def execute(self) -> bool:
         """
@@ -72,15 +92,9 @@ class GetDataAction(BaseAction):
 
             self.update_progress("Mencari tabel data...", 10)
 
-            # Apply period filters first, so the table matches the requested period
-            if self.masa_pajak_tahun and not self._select_tahun_pajak():
-                log.error("Gagal memilih tahun pajak")
-                self.update_progress("ERROR: Gagal memilih tahun pajak", 0)
-                return False
-
-            if self.masa_pajak_bulan and not self._select_masa_pajak():
-                log.error("Gagal memilih masa pajak")
-                self.update_progress("ERROR: Gagal memilih masa pajak", 0)
+            # Apply the filters first, so the table matches them ("Semua" clears
+            # CoreTax's default period); this also refreshes the table
+            if not self._apply_filters():
                 return False
 
             # Wait for table to load
@@ -231,17 +245,10 @@ class GetDataAction(BaseAction):
                     # Wait a bit for page to load
                     time.sleep(2)
 
-                    # Try to get response from request history
-                    has_filters = bool(self.masa_pajak_tahun or self.masa_pajak_bulan)
-                    # An already-loaded response may not match the requested
-                    # period, so with filters we always apply them and re-fetch.
-                    response_data = (
-                        None
-                        if has_filters
-                        else self.browser_controller.get_latest_response(
-                            api_url_pattern
-                        )
-                    )
+                    # An already-loaded response may not match the filters (even
+                    # "Semua" clears CoreTax's default period), so always apply
+                    # them and re-fetch.
+                    response_data = None
 
                     if not response_data:
                         log.info(
@@ -250,15 +257,7 @@ class GetDataAction(BaseAction):
                         # Clear and wait for new response
                         self.browser_controller.clear_network_responses()
 
-                        # Set filters: Tahun first, then Bulan
-                        if self.masa_pajak_tahun and not self._select_tahun_pajak():
-                            log.error("Gagal memilih tahun pajak")
-                            self.update_progress("ERROR: Gagal memilih tahun pajak", 0)
-                            return False
-
-                        if self.masa_pajak_bulan and not self._select_masa_pajak():
-                            log.error("Gagal memilih masa pajak")
-                            self.update_progress("ERROR: Gagal memilih masa pajak", 0)
+                        if not self._apply_filters():
                             return False
 
                         # Try to trigger a refresh by clicking a button or reloading
@@ -633,7 +632,7 @@ class GetDataAction(BaseAction):
 
     def _generate_filename(self) -> str:
         """
-        Generate filename with masa pajak information
+        Generate filename with the filter information (masa pajak, tanggal faktur)
 
         Returns:
             str: Generated filename
@@ -652,216 +651,17 @@ class GetDataAction(BaseAction):
         else:
             base_name = "pajak_keluaran"
 
-        # Add masa pajak if available
-        masa_pajak_str = ""
-        if self.masa_pajak_bulan or self.masa_pajak_tahun:
-            # Map Indonesian month names to numbers
-            bulan_map = {
-                "Januari": "01",
-                "Februari": "02",
-                "Maret": "03",
-                "April": "04",
-                "Mei": "05",
-                "Juni": "06",
-                "Juli": "07",
-                "Agustus": "08",
-                "September": "09",
-                "Oktober": "10",
-                "November": "11",
-                "Desember": "12",
-            }
-
-            tahun = self.masa_pajak_tahun or datetime.now().strftime("%Y")
-            bulan = (
-                bulan_map.get(self.masa_pajak_bulan, "00")
-                if self.masa_pajak_bulan
-                else "00"
-            )
-
-            masa_pajak_str = f"_{tahun}{bulan}"
-
         # Add timestamp
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         # Generate filename with extension
         extension = "json" if self.output_format == "json" else "xlsx"
-        filename = f"{base_name}{masa_pajak_str}_{timestamp}.{extension}"
+        filename = (
+            f"{base_name}{self.invoice_filters.filename_suffix()}_{timestamp}.{extension}"
+        )
 
         log.info(f"Generated filename: {filename}")
         return filename
-
-    def _select_tahun_pajak(self) -> bool:
-        """
-        Select tahun pajak (tax year) from filter input
-
-        Returns:
-            bool: True if selection successful
-        """
-        try:
-            from selenium.webdriver.common.keys import Keys
-
-            if not self.masa_pajak_tahun:
-                log.debug("No masa pajak tahun specified, skipping filter")
-                return True
-
-            log.info(f"Selecting tahun pajak: {self.masa_pajak_tahun}")
-
-            # Find the filter container
-            filter_container_selector = "#filterTaxInvoiceYear"
-
-            try:
-                # Wait for filter container to be present
-                if not self.wait_for_element(filter_container_selector, timeout=5000):
-                    log.warning("Tahun pajak filter not found")
-                    return False
-
-                # Find the filter container
-                filter_container = self.driver.find_element(
-                    By.CSS_SELECTOR, filter_container_selector
-                )
-
-                # Find input element inside the container (may be nested)
-                input_element = None
-
-                # Try different selectors to find the input
-                input_selectors = [
-                    "input",
-                    'input[type="text"]',
-                    ".p-inputtext",
-                    "input.p-inputtext",
-                    ".p-dropdown input",
-                    ".p-autocomplete input",
-                ]
-
-                for selector in input_selectors:
-                    try:
-                        inputs = filter_container.find_elements(
-                            By.CSS_SELECTOR, selector
-                        )
-                        if inputs:
-                            input_element = inputs[0]
-                            log.debug(f"Found input with selector: {selector}")
-                            break
-                    except Exception:
-                        continue
-
-                # If not found inside container, try finding by full path
-                if not input_element:
-                    full_selectors = [
-                        "#filterTaxInvoiceYear input",
-                        "#filterTaxInvoiceYear .p-inputtext",
-                        "p-columnfilter#filterTaxInvoiceYear input",
-                        '[id="filterTaxInvoiceYear"] input',
-                    ]
-
-                    for selector in full_selectors:
-                        try:
-                            inputs = self.driver.find_elements(
-                                By.CSS_SELECTOR, selector
-                            )
-                            if inputs:
-                                input_element = inputs[0]
-                                log.debug(f"Found input with full selector: {selector}")
-                                break
-                        except Exception:
-                            continue
-
-                if not input_element:
-                    log.warning("Could not find input element for tahun pajak filter")
-                    return False
-
-                # Click to focus
-                log.info("Clicking tahun pajak input...")
-                input_element.click()
-                time.sleep(0.3)
-
-                # Clear existing value
-                input_element.send_keys(Keys.CONTROL + "a")
-                time.sleep(0.1)
-
-                # Type the year
-                log.info(f"Typing: {self.masa_pajak_tahun}")
-                input_element.send_keys(self.masa_pajak_tahun)
-                time.sleep(0.5)
-
-                # Press enter to confirm
-                log.info("Pressing enter to confirm...")
-                input_element.send_keys(Keys.ENTER)
-                time.sleep(0.5)
-
-                log.info(f"✓ Tahun pajak selected: {self.masa_pajak_tahun}")
-                return True
-
-            except Exception as e:
-                log.error(f"Error selecting tahun pajak: {e}")
-                return False
-
-        except Exception as e:
-            log.error(f"Error in _select_tahun_pajak: {e}")
-            return False
-
-    def _select_masa_pajak(self) -> bool:
-        """
-        Select masa pajak (tax period/month) from dropdown filter
-
-        Returns:
-            bool: True if selection successful
-        """
-        try:
-            from selenium.webdriver.common.action_chains import ActionChains
-            from selenium.webdriver.common.keys import Keys
-
-            if not self.masa_pajak_bulan:
-                log.debug("No masa pajak bulan specified, skipping filter")
-                return True
-
-            log.info(f"Selecting bulan pajak: {self.masa_pajak_bulan}")
-
-            # Find the dropdown element
-            dropdown_selector = "#filterTaxInvoicePeriod"
-
-            try:
-                # Wait for dropdown to be present
-                if not self.wait_for_element(dropdown_selector, timeout=5000):
-                    log.warning("Masa pajak dropdown not found")
-                    return False
-
-                # Find the dropdown
-                dropdown = self.driver.find_element(By.CSS_SELECTOR, dropdown_selector)
-
-                # Click to open dropdown
-                log.info("Clicking bulan pajak dropdown...")
-                dropdown.click()
-                time.sleep(1)
-
-                # Use ActionChains to send keys to browser (not to specific element)
-                actions = ActionChains(self.driver)
-
-                # Type the month name to filter
-                log.info(f"Typing: {self.masa_pajak_bulan}")
-                actions.send_keys(self.masa_pajak_bulan).perform()
-                time.sleep(1)
-
-                # Press arrow down to select first matching option
-                log.info("Pressing arrow down...")
-                actions.send_keys(Keys.ARROW_DOWN).perform()
-                time.sleep(0.5)
-
-                # Press enter to confirm selection
-                log.info("Pressing enter to confirm...")
-                actions.send_keys(Keys.ENTER).perform()
-                time.sleep(1)
-
-                log.info(f"✓ Bulan pajak selected: {self.masa_pajak_bulan}")
-                return True
-
-            except Exception as e:
-                log.error(f"Error selecting bulan pajak: {e}")
-                return False
-
-        except Exception as e:
-            log.error(f"Error in _select_masa_pajak: {e}")
-            return False
 
     def _click_next_page(self) -> bool:
         """

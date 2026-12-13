@@ -38,8 +38,7 @@ def test_html_fallback_when_network_capture_unavailable():
     action.extract_table_data = MagicMock(return_value=[{"col": "val"}])
 
     # Stub filters and pagination (single page)
-    action._select_tahun_pajak = MagicMock(return_value=True)
-    action._select_masa_pajak = MagicMock(return_value=True)
+    action._apply_filters = MagicMock(return_value=True)
     action._click_next_page = MagicMock(return_value=False)
 
     # Stub data_handler.save_json to return a filepath

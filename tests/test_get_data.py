@@ -1,4 +1,8 @@
+from datetime import date
 from unittest.mock import MagicMock, PropertyMock
+
+import src.actions.get_data as get_data_mod
+from src.actions.invoice_filters import InvoiceFilterError
 
 from src.actions.get_data import GetDataAction
 from src.core.browser_controller import BrowserController
@@ -11,8 +15,7 @@ def html_action(pages, filters_ok=True, bulan="Januari", tahun="2025"):
     )
     a.wait_for_element = MagicMock(return_value=True)
     a.extract_table_data = MagicMock(side_effect=[list(p) for p in pages])
-    a._select_tahun_pajak = MagicMock(return_value=filters_ok)
-    a._select_masa_pajak = MagicMock(return_value=filters_ok)
+    a._apply_filters = MagicMock(return_value=filters_ok)
     a._click_next_page = MagicMock(side_effect=[True] * (len(pages) - 1) + [False])
     a.data_handler.save_json = MagicMock(return_value="/fake.json")
     a.data_handler.save_xlsx = MagicMock(return_value="/fake.xlsx")
@@ -33,9 +36,40 @@ def test_html_path_paginates_and_dedupes():
     assert a.execute_with_html_extraction() is True
     assert a.data_handler.save_json.call_args.args[0] == [{"A": "1"}, {"A": "2"}, {"A": "3"}]
     assert a.data_handler.save_json.call_args.args[1] == a._generate_filename()
-    a._select_tahun_pajak.assert_called_once()
-    a._select_masa_pajak.assert_called_once()
+    a._apply_filters.assert_called_once()
 
+
+
+def test_html_path_applies_filters_even_when_all_semua():
+    a = html_action(pages=[[{"A": "1"}]], bulan=None, tahun=None)
+    assert a.execute_with_html_extraction() is True
+    a._apply_filters.assert_called_once()
+
+
+def test_filename_uses_filter_suffix():
+    a = GetDataAction(
+        TaxType.PAJAK_KELUARAN,
+        MagicMock(),
+        tanggal_faktur_dari=date(2026, 12, 10),
+        tanggal_faktur_sampai=date(2026, 12, 11),
+    )
+    assert a._generate_filename().startswith("pajak_keluaran_20261210-20261211_")
+    b = GetDataAction(
+        TaxType.PAJAK_MASUKAN, MagicMock(), masa_pajak_bulan="Desember", masa_pajak_tahun="2026"
+    )
+    assert b._generate_filename().startswith("pajak_masukan_202612_")
+
+
+def test_apply_filters_reports_error(monkeypatch):
+    def fail(driver, filters):
+        raise InvoiceFilterError("Filter tidak sesuai di CoreTax: x")
+
+    monkeypatch.setattr(get_data_mod, "apply_invoice_filters", fail)
+    a = GetDataAction(TaxType.PAJAK_KELUARAN, MagicMock())
+    messages = []
+    a.set_progress_callback(lambda m, p=0: messages.append(m))
+    assert a._apply_filters() is False
+    assert messages[-1] == "ERROR: Gagal menerapkan filter: Filter tidak sesuai di CoreTax: x"
 
 def test_html_path_fails_when_filter_fails():
     a = html_action(pages=[[{"A": "1"}]], filters_ok=False)
