@@ -1,7 +1,7 @@
 {
-  "version": "1.0.21",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.21.zip",
-  "release_date": "2026-12-14T08:45:49.461093+00:00",
-  "notes": "v1.0.21: Cek NIK/NPWP lewat API kini jauh lebih cepat: 500 nomor per permintaan dengan jeda 0,2 detik (1.000 nomor sekitar 0,5 detik setelah halaman e-Bupot terbuka).",
-  "sha256": "dfd4155e959e89417613a5c4ca8948684e3cd80fdf9a2d1f7f8650432cb2d30b"
+  "version": "1.0.22",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.22.zip",
+  "release_date": "2026-12-14T09:32:35.817464+00:00",
+  "notes": "v1.0.22: Cek NIK/NPWP kini mengisi nama lengkap orang pribadi (sebelumnya tersensor dengan *); data Valid yang namanya tersensor dari v1.0.20/v1.0.21 otomatis dicek ulang.",
+  "sha256": "599687567a87089664eef04bd5bed3d944c0258042367f0a3c985cc5d62a6a8b"
 }
