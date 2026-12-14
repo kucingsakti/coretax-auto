@@ -2,7 +2,8 @@
 
 Columns and sources are in docs/superpowers/specs/2026-12-13-get-detail-data-api-design.md (Sasaran 4).
 """
-from datetime import date
+import json
+from datetime import date, datetime
 
 import pytest
 
@@ -22,7 +23,9 @@ from tests.detail_payloads import (
     INVOICE_NUMBER,
     SELLER_TIN,
     invoice_payload,
+    list_record,
     return_item,
+    return_list_record,
     return_payload,
 )
 
@@ -85,6 +88,7 @@ def test_barang_rows_for_output_invoice_use_buyer():
         "no": 1, "jenis": "Barang", "kode": "000000", "nama": "SABUN", "jumlah": 2.0, "satuan": "Lainnya",
         "harga_satuan": 250000.0, "total_harga": 500000.0, "diskon": 0.0, "dpp": 500000.0,
         "dpp_nilai_lain": 458333.33, "tarif_ppn": 0.12, "ppn": 55000.0, "tarif_ppnbm": 0.0, "ppnbm": 0.0,
+        "pakai_dpp_nilai_lain": True,
     }
     assert (barang[1]["no"], barang[1]["jenis"], barang[1]["nama"]) == (2, "Jasa", "JASA KIRIM")
 
@@ -145,11 +149,12 @@ def test_columns_for_return_and_invoice():
     faktur_cols, barang_cols = columns_for(RPK)
     assert faktur_cols == RETUR_FAKTUR_COLUMNS
     assert barang_cols[0] == ("nomor_retur", "Nomor Retur")
-    assert barang_cols[-1] == ("ppnbm_retur", "PPnBM Retur")
+    assert barang_cols[-1] == ("pakai_dpp_nilai_lain_retur", "Pakai DPP Nilai Lain Retur")
 
     faktur_cols, barang_cols = columns_for(PM)
     assert faktur_cols == FAKTUR_COLUMNS
-    assert barang_cols[4:] == BARANG_COLUMNS
+    assert barang_cols[4:4 + len(BARANG_COLUMNS)] == BARANG_COLUMNS
+    assert barang_cols[-1] == ("pakai_dpp_nilai_lain", "Pakai DPP Nilai Lain")
     for cols in (*columns_for(PK), *columns_for(RPM)):
         keys = [key for key, _ in cols]
         assert len(keys) == len(set(keys))
@@ -169,3 +174,172 @@ def test_json_record_nests_items_without_key_columns():
     rrec = json_record(rfaktur, rbarang, RPK)
     assert rrec["masa_pelaporan"] == "2026-12-12"
     assert "nomor_retur" not in rrec["barang"][0]
+
+
+OLD_FAKTUR_KEYS = [
+    "nomor_faktur", "tanggal_faktur", "masa", "tahun", "status", "jenis_faktur", "kode_transaksi",
+    "referensi", "npwp_penjual", "nama_penjual", "alamat_penjual", "npwp_pembeli", "nama_pembeli",
+    "alamat_pembeli", "keterangan_tambahan", "cap_fasilitas", "jumlah_baris", "total_harga",
+    "total_diskon", "total_dpp", "total_dpp_nilai_lain", "total_ppn", "total_ppnbm",
+]
+OLD_RETUR_KEYS = [
+    "nomor_retur", "tanggal_retur", "masa_pelaporan", "nomor_faktur", "tanggal_faktur", "masa_faktur",
+    "tahun_faktur", "status", "kode_transaksi", "dapat_dikreditkan", "npwp_penjual", "nama_penjual",
+    "npwp_pembeli", "nama_pembeli", "alamat_pembeli", "jumlah_baris", "total_dpp_retur",
+    "total_dpp_nilai_lain_retur", "total_ppn_retur", "total_ppnbm_retur",
+]
+INVOICE_STATUS_KEYS = [
+    "status_esign", "penandatangan", "tanggal_dibuat", "saluran_input", "metode_input",
+    "dilaporkan_penjual", "nomor_dokumen_amandemen", "nomor_dokumen_pembatalan",
+    "sisa_harga_jual", "sisa_dpp_nilai_lain", "sisa_ppn", "sisa_ppnbm",
+]
+
+
+def test_old_columns_keep_their_positions():
+    assert [k for k, _ in FAKTUR_COLUMNS][:len(OLD_FAKTUR_KEYS)] == OLD_FAKTUR_KEYS
+    assert [k for k, _ in RETUR_FAKTUR_COLUMNS][:len(OLD_RETUR_KEYS)] == OLD_RETUR_KEYS
+    assert len(FAKTUR_COLUMNS) == len(OLD_FAKTUR_KEYS) + 30
+    assert len(RETUR_FAKTUR_COLUMNS) == len(OLD_RETUR_KEYS) + 23
+    _, barang_cols = columns_for(PK)
+    assert barang_cols[4:19] == BARANG_COLUMNS
+
+
+def test_invoice_new_form_fields():
+    faktur, _ = rows_from_payload(invoice_payload(), PK, CODES, list_record())
+
+    assert list(faktur) == [key for key, _ in FAKTUR_COLUMNS]
+    assert faktur["id_tku_penjual"] == "0098765432109000000000"
+    assert faktur["dokumen_pendukung"] == "PO-77"
+    assert faktur["nomor_dokumen"] == "DOC-9"
+    assert faktur["tanggal_dokumen"] == date(2026, 12, 1)
+    assert faktur["nomor_sp2d"] is None
+    assert faktur["uang_muka"] is False and faktur["pelunasan"] is False
+    assert faktur["masa_pengkreditan"] == "November"
+    assert faktur["tahun_pengkreditan"] == "2026"
+    assert faktur["jenis_id_pembeli"] == "TIN"
+    assert faktur["negara_pembeli"] == "IDN"
+    assert faktur["email_pembeli"] == "pajak@contoh.example"
+    assert faktur["id_tku_pembeli"] == "0012345678901000000000"
+    assert faktur["status_pembeli"] == "ACTIVE"
+    assert faktur["tanggal_diubah"] == datetime(2026, 12, 11, 9, 30, 15)
+    assert faktur["record_id"] == "r1"
+
+
+def test_invoice_status_fields_from_list_record():
+    faktur, _ = rows_from_payload(invoice_payload(), PK, CODES, list_record())
+
+    assert faktur["status_esign"] == "DONE"
+    assert faktur["penandatangan"] == "PENANDATANGAN CONTOH"
+    assert faktur["saluran_input"] == "TAXPAYER_PORTAL"
+    assert faktur["metode_input"] == "MANUAL"
+    assert faktur["dilaporkan_penjual"] is True
+    assert faktur["tanggal_dibuat"] == datetime(2026, 11, 3, 10, 22, 11)
+    assert faktur["tanggal_dibuat"].tzinfo is None
+    assert (faktur["sisa_harga_jual"], faktur["sisa_dpp_nilai_lain"], faktur["sisa_ppn"],
+            faktur["sisa_ppnbm"]) == (1000000, 916667, 110000, 0)
+
+
+def test_list_record_fills_missing_view_fields():
+    payload = invoice_payload(BuyerStatus=None, LastUpdatedDate=None, RecordId=None)
+    form = payload["FormDataObj"]
+    form["TransactionDocumentData"].update(PeriodCredit=None, YearCredit=None)
+    form["BuyerInformationData"].update(IDDocument=None, IDDocumentCountry=None)
+    record = list_record(SP2DNumber="SP2D-1", IdDocumentNumber="3500000000000001")
+
+    faktur, _ = rows_from_payload(payload, PM, CODES, record)
+
+    assert faktur["masa_pengkreditan"] == "November"
+    assert faktur["tahun_pengkreditan"] == "2026"
+    assert faktur["jenis_id_pembeli"] == "TIN"
+    assert faktur["negara_pembeli"] == "IDN"
+    assert faktur["nomor_dokumen_pembeli"] == "3500000000000001"
+    assert faktur["nomor_sp2d"] == "SP2D-1"
+    assert faktur["status_pembeli"] == "ACTIVE"
+    assert faktur["tanggal_diubah"] == datetime(2026, 12, 11, 9, 30, 15)
+    assert faktur["record_id"] == "r1"
+
+
+def test_false_is_kept_against_fallback():
+    record = list_record(ReportedByBuyer=True)
+    faktur, _ = rows_from_payload(invoice_payload(ReportedByBuyer=False), PK, CODES, record)
+    assert faktur["dilaporkan_pembeli"] is True
+
+    record = list_record(ReportedByBuyer=None)
+    faktur, _ = rows_from_payload(invoice_payload(ReportedByBuyer=False), PK, CODES, record)
+    assert faktur["dilaporkan_pembeli"] is False
+
+    record = list_record(ReportedBySeller=False)
+    faktur, _ = rows_from_payload(invoice_payload(), PK, CODES, record)
+    assert faktur["dilaporkan_penjual"] is False
+
+
+def test_without_record_status_columns_are_empty():
+    faktur, _ = rows_from_payload(invoice_payload(), PK, CODES)
+
+    for key in INVOICE_STATUS_KEYS:
+        assert faktur[key] is None, key
+    assert faktur["record_id"] == "r1"
+    assert faktur["masa_pengkreditan"] == "November"
+    assert faktur["dilaporkan_pembeli"] is False  # the view answer has it too
+
+    rfaktur, _ = rows_from_payload(return_payload(), RPK, CODES)
+    assert rfaktur["pencatat"] is None and rfaktur["tanggal_persetujuan"] is None
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("0001-01-01T00:00:00", None),
+    ("bukan tanggal", None),
+    ("", None),
+    (None, None),
+    ("2026-11-03", datetime(2026, 11, 3)),
+    ("2026-11-03T10:22:11Z", datetime(2026, 11, 3, 10, 22, 11)),
+])
+def test_status_dates_parse_or_stay_empty(text, expected):
+    faktur, _ = rows_from_payload(invoice_payload(), PK, CODES, list_record(CreationDate=text))
+    assert faktur["tanggal_dibuat"] == expected
+
+
+def test_return_new_fields():
+    rows = [return_item(OriginalQuantity=2.0), return_item(OriginalQuantity=None, ReturnOtherTaxBaseCheck=False)]
+    faktur, barang = rows_from_payload(return_payload(rows=rows), RPK, CODES, return_list_record())
+
+    assert list(faktur) == [key for key, _ in RETUR_FAKTUR_COLUMNS]
+    assert faktur["total_diskon_retur"] == 0.0
+    assert (faktur["dpp_faktur"], faktur["dpp_nilai_lain_faktur"], faktur["ppn_faktur"],
+            faktur["ppnbm_faktur"]) == (500000.0, 458333.0, 55000.0, 0.0)
+    assert (faktur["batas_dpp_retur"], faktur["batas_dpp_nilai_lain_retur"], faktur["batas_ppn_retur"],
+            faktur["batas_ppnbm_retur"]) == (500000.0, 458333.0, 55000.0, 0.0)
+    assert faktur["uang_muka"] is False and faktur["pelunasan"] is False
+    assert faktur["status_pembeli"] == "ACTIVE"
+    assert faktur["status_esign"] == "DONE"
+    assert faktur["pencatat"] == "PENCATAT CONTOH"
+    assert faktur["tanggal_persetujuan"] == datetime(2026, 12, 12, 8, 0, 0)
+    assert faktur["tanggal_dibuat"] == datetime(2026, 12, 12, 7, 45, 0)
+    assert faktur["tanggal_diubah"] == datetime(2026, 12, 12, 8, 0, 1)
+    assert (faktur["saluran_input"], faktur["metode_input"]) == ("THIRDPARTY_DATA_PROVIDER", "XML")
+    assert faktur["dilaporkan_penjual"] is True and faktur["dilaporkan_pembeli"] is False
+    assert faktur["nomor_dokumen_pembatalan"] is None
+    assert faktur["record_id"] == "rr1"
+
+    assert barang[0]["jumlah_asal"] == 2.0 and barang[1]["jumlah_asal"] is None
+    assert barang[0]["pakai_dpp_nilai_lain"] is True
+    assert barang[0]["pakai_dpp_nilai_lain_retur"] is True
+    assert barang[1]["pakai_dpp_nilai_lain_retur"] is False
+
+
+def test_invoice_barang_has_other_tax_base_flag():
+    rows = [return_item(OtherTaxBaseCheck=False)]
+    _, barang = rows_from_payload(invoice_payload(rows=rows), PK, CODES)
+    assert barang[0]["pakai_dpp_nilai_lain"] is False
+    assert list(barang[0])[-1] == "pakai_dpp_nilai_lain"
+
+
+def test_json_record_serialises_new_fields():
+    faktur, barang = rows_from_payload(invoice_payload(), PK, CODES, list_record())
+    rec = json.loads(json.dumps(json_record(faktur, barang, PK)))
+
+    assert rec["tanggal_dibuat"] == "2026-11-03T10:22:11"
+    assert rec["tanggal_dokumen"] == "2026-12-01"
+    assert rec["uang_muka"] is False
+    assert rec["dilaporkan_penjual"] is True
+    assert rec["barang"][0]["pakai_dpp_nilai_lain"] is True

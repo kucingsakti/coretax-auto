@@ -1,7 +1,10 @@
 """A CoreTax <menu>/view payload as one `Faktur` row and its `Barang` rows.
 
 Columns and their sources: docs/superpowers/specs/2026-12-13-get-detail-data-api-design.md
-(Sasaran 4). Rows are dicts keyed by the column keys; the XLSX writer uses the headers.
+(Sasaran 4), and for the columns after the totals
+docs/superpowers/specs/2026-12-14-detail-data-field-lengkap-design.md. Rows are dicts keyed
+by the column keys; the XLSX writer uses the headers. New columns go after the old ones so
+spreadsheets that read the old positions keep working.
 """
 from datetime import date, datetime
 from typing import Optional
@@ -32,6 +35,37 @@ FAKTUR_COLUMNS = [
     ("total_dpp_nilai_lain", "DPP Nilai Lain"),
     ("total_ppn", "PPN"),
     ("total_ppnbm", "PPnBM"),
+    # Columns added 2026-12-14: the rest of the invoice form, then the list's status fields
+    ("id_tku_penjual", "ID TKU Penjual"),
+    ("dokumen_pendukung", "Dokumen Pendukung"),
+    ("nomor_dokumen", "Nomor Dokumen"),
+    ("tanggal_dokumen", "Tanggal Dokumen"),
+    ("nomor_sp2d", "Nomor SP2D"),
+    ("uang_muka", "Uang Muka"),
+    ("pelunasan", "Pelunasan"),
+    ("masa_pengkreditan", "Masa Pengkreditan"),
+    ("tahun_pengkreditan", "Tahun Pengkreditan"),
+    ("jenis_id_pembeli", "Jenis ID Pembeli"),
+    ("negara_pembeli", "Negara Pembeli"),
+    ("nomor_dokumen_pembeli", "Nomor Dokumen Pembeli"),
+    ("email_pembeli", "Email Pembeli"),
+    ("id_tku_pembeli", "ID TKU Pembeli"),
+    ("status_pembeli", "Status Pembeli"),
+    ("status_esign", "Status e-Sign"),
+    ("penandatangan", "Penandatangan"),
+    ("tanggal_dibuat", "Tanggal Dibuat"),
+    ("tanggal_diubah", "Tanggal Diubah"),
+    ("saluran_input", "Saluran Input"),
+    ("metode_input", "Metode Input"),
+    ("dilaporkan_penjual", "Dilaporkan Penjual"),
+    ("dilaporkan_pembeli", "Dilaporkan Pembeli"),
+    ("nomor_dokumen_amandemen", "Nomor Dokumen Amandemen"),
+    ("nomor_dokumen_pembatalan", "Nomor Dokumen Pembatalan"),
+    ("sisa_harga_jual", "Sisa Harga Jual"),
+    ("sisa_dpp_nilai_lain", "Sisa DPP Nilai Lain"),
+    ("sisa_ppn", "Sisa PPN"),
+    ("sisa_ppnbm", "Sisa PPnBM"),
+    ("record_id", "RecordId"),
 ]
 
 RETUR_FAKTUR_COLUMNS = [
@@ -55,6 +89,30 @@ RETUR_FAKTUR_COLUMNS = [
     ("total_dpp_nilai_lain_retur", "DPP Nilai Lain Retur"),
     ("total_ppn_retur", "PPN Retur"),
     ("total_ppnbm_retur", "PPnBM Retur"),
+    # Columns added 2026-12-14
+    ("total_diskon_retur", "Total Diskon Retur"),
+    ("dpp_faktur", "DPP Faktur Asal"),
+    ("dpp_nilai_lain_faktur", "DPP Nilai Lain Faktur Asal"),
+    ("ppn_faktur", "PPN Faktur Asal"),
+    ("ppnbm_faktur", "PPnBM Faktur Asal"),
+    ("batas_dpp_retur", "Batas DPP Retur"),
+    ("batas_dpp_nilai_lain_retur", "Batas DPP Nilai Lain Retur"),
+    ("batas_ppn_retur", "Batas PPN Retur"),
+    ("batas_ppnbm_retur", "Batas PPnBM Retur"),
+    ("uang_muka", "Uang Muka"),
+    ("pelunasan", "Pelunasan"),
+    ("status_pembeli", "Status Pembeli"),
+    ("status_esign", "Status e-Sign"),
+    ("pencatat", "Pencatat"),
+    ("tanggal_persetujuan", "Tanggal Persetujuan"),
+    ("tanggal_dibuat", "Tanggal Dibuat"),
+    ("tanggal_diubah", "Tanggal Diubah"),
+    ("saluran_input", "Saluran Input"),
+    ("metode_input", "Metode Input"),
+    ("dilaporkan_penjual", "Dilaporkan Penjual"),
+    ("dilaporkan_pembeli", "Dilaporkan Pembeli"),
+    ("nomor_dokumen_pembatalan", "Nomor Dokumen Pembatalan"),
+    ("record_id", "RecordId"),
 ]
 
 # Invoice columns repeated on every item row (returns put nomor_retur first)
@@ -93,6 +151,16 @@ RETUR_BARANG_COLUMNS = BARANG_COLUMNS + [
     ("ppnbm_retur", "PPnBM Retur"),
 ]
 
+# Item columns added 2026-12-14, after the old ones
+BARANG_EXTRA_COLUMNS = [
+    ("pakai_dpp_nilai_lain", "Pakai DPP Nilai Lain"),
+]
+RETUR_BARANG_EXTRA_COLUMNS = [
+    ("jumlah_asal", "Jumlah Asal"),
+    ("pakai_dpp_nilai_lain", "Pakai DPP Nilai Lain"),
+    ("pakai_dpp_nilai_lain_retur", "Pakai DPP Nilai Lain Retur"),
+]
+
 GAGAL_COLUMNS = [
     ("nomor", "Nomor Faktur/Retur"),
     ("record_id", "RecordId"),
@@ -106,6 +174,8 @@ _ITEM_FIELDS = {
     "tarif_ppn": "VATRate", "ppn": "VAT", "tarif_ppnbm": "STLGRate", "ppnbm": "STLG",
     "jumlah_retur": "ReturnQuantity", "diskon_retur": "ReturnDiscount", "dpp_retur": "ReturnTaxBase",
     "dpp_nilai_lain_retur": "ReturnOtherTaxBase", "ppn_retur": "ReturnVAT", "ppnbm_retur": "ReturnSTLG",
+    "jumlah_asal": "OriginalQuantity", "pakai_dpp_nilai_lain": "OtherTaxBaseCheck",
+    "pakai_dpp_nilai_lain_retur": "ReturnOtherTaxBaseCheck",
 }
 _ITEM_KIND = {"GOODS": "Barang", "SERVICES": "Jasa"}
 _SELLER_SIDE = (TaxType.PAJAK_MASUKAN, TaxType.RETUR_PAJAK_MASUKAN)
@@ -125,8 +195,10 @@ def is_return(tax_type: TaxType) -> bool:
 def columns_for(tax_type: TaxType):
     """(Faktur columns, Barang columns) of a tax type, as (key, header) lists."""
     if is_return(tax_type):
-        return RETUR_FAKTUR_COLUMNS, [_RETURN_KEY] + BARANG_KEY_COLUMNS + RETUR_BARANG_COLUMNS
-    return FAKTUR_COLUMNS, BARANG_KEY_COLUMNS + BARANG_COLUMNS
+        return RETUR_FAKTUR_COLUMNS, (
+            [_RETURN_KEY] + BARANG_KEY_COLUMNS + RETUR_BARANG_COLUMNS + RETUR_BARANG_EXTRA_COLUMNS
+        )
+    return FAKTUR_COLUMNS, BARANG_KEY_COLUMNS + BARANG_COLUMNS + BARANG_EXTRA_COLUMNS
 
 
 def _date(text) -> Optional[date]:
@@ -140,13 +212,35 @@ def _date(text) -> Optional[date]:
     return None if parsed.year <= 1 else parsed
 
 
+def _datetime(text) -> Optional[datetime]:
+    """An API timestamp to the second, as written (no time-zone conversion); a bare date is midnight."""
+    if not text:
+        return None
+    try:
+        parsed = datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        day = _date(text)
+        return datetime(day.year, day.month, day.day) if day else None
+    return None if parsed.year <= 1 else parsed
+
+
 def _first(*values):
     return next((v for v in values if v), None)
 
 
-def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict):
-    """(Faktur row, Barang rows) of one view payload; raises IncompleteDetail without FormDataObj."""
+def _flag(*values):
+    """The first value that is not None, so a False is kept."""
+    return next((v for v in values if v is not None), None)
+
+
+def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict, record: Optional[dict] = None):
+    """(Faktur row, Barang rows) of one view payload; raises IncompleteDetail without FormDataObj.
+
+    record is the invoice's row of the menu's list answer. It holds the status columns
+    and fills form fields the view leaves empty; without it those columns stay empty.
+    """
     form = payload.get("FormDataObj")
+    record = record or {}
     if not form:
         raise IncompleteDetail()
 
@@ -157,6 +251,18 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict):
     details = form.get("TransactionDetailsData") or {}
     items = details.get("Rows") or []
     footer = details.get("FooterRow") or {}
+    status = {
+        "status_pembeli": _first(payload.get("BuyerStatus"), record.get("BuyerStatus")),
+        "status_esign": record.get("ESignStatus"),
+        "tanggal_dibuat": _datetime(record.get("CreationDate")),
+        "tanggal_diubah": _datetime(_first(payload.get("LastUpdatedDate"), record.get("LastUpdatedDate"))),
+        "saluran_input": record.get("ChannelCode"),
+        "metode_input": record.get("InputMethod"),
+        "dilaporkan_penjual": record.get("ReportedBySeller"),
+        "dilaporkan_pembeli": _flag(record.get("ReportedByBuyer"), payload.get("ReportedByBuyer")),
+        "nomor_dokumen_pembatalan": record.get("CanceledDocumentFormNumber"),
+        "record_id": _first(payload.get("RecordId"), record.get("RecordId")),
+    }
 
     if is_return(tax_type):
         seller = (_first(doc.get("TIN")), _first(doc.get("Name"), payload.get("SellerTaxpayerName")))
@@ -182,7 +288,21 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict):
             "total_dpp_nilai_lain_retur": footer.get("ReturnOtherTaxBaseTotal"),
             "total_ppn_retur": footer.get("ReturnVATTotal"),
             "total_ppnbm_retur": footer.get("ReturnSTLGTotal"),
+            "total_diskon_retur": footer.get("ReturnDiscountTotal"),
+            "dpp_faktur": footer.get("TaxBaseTotal"),
+            "dpp_nilai_lain_faktur": footer.get("OtherTaxBaseTotal"),
+            "ppn_faktur": footer.get("VATTotal"),
+            "ppnbm_faktur": footer.get("STLGTotal"),
+            "batas_dpp_retur": doc.get("ReturnTaxBaseMax"),
+            "batas_dpp_nilai_lain_retur": doc.get("ReturnOtherTaxBaseMax"),
+            "batas_ppn_retur": doc.get("ReturnVATMax"),
+            "batas_ppnbm_retur": doc.get("ReturnSTLGMax"),
+            "uang_muka": doc.get("DownPayment"),
+            "pelunasan": doc.get("RestOfPayment"),
+            "pencatat": record.get("Recorder"),
+            "tanggal_persetujuan": _datetime(record.get("ApprovalDate")),
         }
+        columns = RETUR_FAKTUR_COLUMNS
     else:
         buyer_info = form.get("BuyerInformationData") or {}
         seller = (payload.get("SellerTIN"), payload.get("SellerName"))
@@ -215,7 +335,30 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict):
             "total_dpp_nilai_lain": footer.get("OtherTaxBaseTotal"),
             "total_ppn": footer.get("VATTotal"),
             "total_ppnbm": footer.get("STLGTotal"),
+            "id_tku_penjual": doc.get("PlaceOfBusinessActivity"),
+            "dokumen_pendukung": doc.get("CustomDocument"),
+            "nomor_dokumen": doc.get("DocumentNumber"),
+            "tanggal_dokumen": _date(doc.get("DocumentDate")),
+            "nomor_sp2d": _first(doc.get("SP2DNumber"), payload.get("Sp2dNumber"), record.get("SP2DNumber")),
+            "uang_muka": doc.get("DownPayment"),
+            "pelunasan": doc.get("RestOfPayment"),
+            "masa_pengkreditan": label(_first(doc.get("PeriodCredit"), record.get("PeriodCredit"))),
+            "tahun_pengkreditan": _first(doc.get("YearCredit"), record.get("YearCredit")),
+            "jenis_id_pembeli": label(_first(buyer_info.get("IDDocument"), record.get("IdDocument"))),
+            "negara_pembeli": _first(buyer_info.get("IDDocumentCountry"), record.get("IdDocumentCountry")),
+            "nomor_dokumen_pembeli": _first(buyer_info.get("IDDocumentNumber"), record.get("IdDocumentNumber")),
+            "email_pembeli": buyer_info.get("BuyerTaxpayerEmail"),
+            "id_tku_pembeli": buyer_info.get("BussinessCode"),
+            "penandatangan": record.get("Signer"),
+            "nomor_dokumen_amandemen": record.get("AmendedDocumentFormNumber"),
+            "sisa_harga_jual": record.get("SellingPriceRemainingAmount"),
+            "sisa_dpp_nilai_lain": record.get("OtherTaxBaseRemainingAmount"),
+            "sisa_ppn": record.get("VATRemainingAmount"),
+            "sisa_ppnbm": record.get("STLGRemainingAmount"),
         }
+        columns = FAKTUR_COLUMNS
+    faktur.update(status)
+    faktur = {key: faktur.get(key) for key, _ in columns}
 
     counterparty = seller if tax_type in _SELLER_SIDE else buyer
     key_values = {

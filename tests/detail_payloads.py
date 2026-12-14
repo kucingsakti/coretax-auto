@@ -25,15 +25,22 @@ def invoice_payload(record_id="r1", number=INVOICE_NUMBER, rows=None, **over):
         "SellerTIN": SELLER_TIN, "SellerName": "PT PENJUAL CONTOH",
         "BuyerTIN": BUYER_TIN, "BuyerName": "PT C*****",
         "TaxInvoiceNumber": number, "TaxInvoiceDate": "2026-12-10T00:00:00+07:00",
+        "BuyerStatus": "ACTIVE", "LastUpdatedDate": "2026-12-11T09:30:15.5+07:00", "Sp2dNumber": None,
+        "ReportedByBuyer": False,
         "FormDataObj": {
             "TransactionDocumentData": {
                 "TaxInvoiceNumber": number, "TransactionCode": "TD.00304", "InvoiceDate": "2026-12-10T00:00:00",
                 "InvoiceType": "TD.00400", "AdditionalInformation": "", "Period": "TD.00712", "Year": "2026",
                 "Reference": "INV-001", "FacilityStamp": "", "SellerAddress": "JL PENJUAL 1",
+                "PlaceOfBusinessActivity": "0098765432109000000000", "CustomDocument": "PO-77",
+                "DocumentNumber": "DOC-9", "DocumentDate": "2026-12-01T00:00:00", "SP2DNumber": None,
+                "DownPayment": False, "RestOfPayment": False, "PeriodCredit": "TD.00711", "YearCredit": "2026",
             },
             "BuyerInformationData": {
                 "BuyerTIN": BUYER_TIN, "BuyerTaxpayerName": "PT C*****",
                 "BuyerTaxpayerNameInClear": "PT CONTOH", "BuyerTaxpayerAddress": "JL PEMBELI 2",
+                "IDDocument": "BY.00204", "IDDocumentCountry": "IDN", "IDDocumentNumber": "",
+                "BuyerTaxpayerEmail": "pajak@contoh.example", "BussinessCode": "0012345678901000000000",
             },
             "TransactionDetailsData": {
                 "Rows": rows,
@@ -64,7 +71,7 @@ def return_payload(record_id="rr1", return_number="RET-001", rows=None, reportin
         "RecordId": record_id, "InvoiceStatus": "APPROVED",
         "ReturnNumber": return_number, "ReturnDate": "2026-12-12T00:00:00+07:00",
         "TaxInvoiceNumber": INVOICE_NUMBER, "TaxInvoiceDate": "2026-12-10T00:00:00+07:00",
-        "SellerTaxpayerName": "PT PENJUAL CONTOH", "BuyerTaxpayerName": "PT CONTOH",
+        "SellerTaxpayerName": "PT PENJUAL CONTOH", "BuyerTaxpayerName": "PT CONTOH", "BuyerStatus": None,
         "FormDataObj": {
             "TransactionDocumentData": {
                 "InvoiceNumber": INVOICE_NUMBER, "InvoiceDate": "2026-12-10T00:00:00",
@@ -73,6 +80,8 @@ def return_payload(record_id="rr1", return_number="RET-001", rows=None, reportin
                 "TransactionCode": "TD.00304", "ReturnDocumentNumber": return_number,
                 "ReturnDate": "2026-12-12T00:00:00", "ReportingPeriod": reporting,
                 "Creditable": "EINVOICE_CREDITABLE_YES", "TaxInvoiceYear": "2026", "TaxInvoicePeriod": "TD.00712",
+                "ReturnTaxBaseMax": 500000.0, "ReturnOtherTaxBaseMax": 458333.0, "ReturnVATMax": 55000.0,
+                "ReturnSTLGMax": 0.0, "DownPayment": False, "RestOfPayment": False,
             },
             "TransactionDetailsData": {
                 "Rows": rows,
@@ -90,6 +99,35 @@ def return_payload(record_id="rr1", return_number="RET-001", rows=None, reportin
 
 
 CODES = {
-    "TD.00304": "04 - DPP Nilai Lain", "TD.00712": "Desember", "TD.00400": "Normal",
-    "UM.0033": "Lainnya", "EINVOICE_CREDITABLE_YES": "Ya",
+    "TD.00304": "04 - DPP Nilai Lain", "TD.00712": "Desember", "TD.00711": "November", "TD.00400": "Normal",
+    "UM.0033": "Lainnya", "EINVOICE_CREDITABLE_YES": "Ya", "BY.00204": "TIN",
 }
+
+
+def list_record(record_id="r1", **over):
+    """A synthetic row of an invoice menu's list answer."""
+    record = {
+        "RecordId": record_id, "ESignStatus": "DONE", "Signer": "PENANDATANGAN CONTOH",
+        "CreationDate": "2026-11-03T10:22:11.1234567+07:00", "LastUpdatedDate": "2026-12-11T09:30:15+07:00",
+        "ChannelCode": "TAXPAYER_PORTAL", "InputMethod": "MANUAL", "ReportedBySeller": True,
+        "ReportedByBuyer": None, "AmendedDocumentFormNumber": None, "CanceledDocumentFormNumber": None,
+        "SellingPriceRemainingAmount": 1000000, "OtherTaxBaseRemainingAmount": 916667,
+        "VATRemainingAmount": 110000, "STLGRemainingAmount": 0, "BuyerStatus": "ACTIVE",
+        "PeriodCredit": "TD.00711", "YearCredit": "2026", "IdDocument": "BY.00204",
+        "IdDocumentCountry": "IDN", "IdDocumentNumber": None, "SP2DNumber": None,
+    }
+    record.update(over)
+    return record
+
+
+def return_list_record(record_id="rr1", **over):
+    """A synthetic row of a return menu's list answer."""
+    record = {
+        "RecordId": record_id, "ESignStatus": "DONE", "Recorder": "PENCATAT CONTOH",
+        "ApprovalDate": "2026-12-12T08:00:00+07:00", "CreationDate": "2026-12-12T07:45:00+07:00",
+        "LastUpdatedDate": "2026-12-12T08:00:01+07:00", "ChannelCode": "THIRDPARTY_DATA_PROVIDER",
+        "InputMethod": "XML", "ReportedBySeller": True, "ReportedByBuyer": False,
+        "CanceledDocumentFormNumber": None, "BuyerStatus": "ACTIVE",
+    }
+    record.update(over)
+    return record
