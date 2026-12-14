@@ -1,0 +1,129 @@
+# Download Detail Data: field lengkap — Desain
+
+Melanjutkan [2026-12-13-get-detail-data-api-design.md](2026-12-13-get-detail-data-api-design.md).
+
+## Tujuan
+
+User ingin hasil Download Detail Data memuat semua yang tampil di halaman faktur CoreTax, ditambah status fakturnya. Kegunaannya untuk rekonsiliasi dan arsip. Sekarang yang diambil hanya 23 kolom Faktur dan 15 kolom Barang pilihan.
+
+## Temuan (dicek langsung 2026-12-14, 30 faktur sampel per menu, tahun 2026)
+
+- Payload `view` punya ±90 field per faktur. Record daftar (hasil `_fetch_all_records`) punya ±60 field lagi, dan sudah ada di memori tanpa request tambahan.
+- PK dan PM punya field `view` yang sama. Daftar PM punya tambahan `SP2DNumber`. RPK dan RPM juga punya field `view` yang sama.
+- Kode baru (`BY.*` pada `IDDocument`, `TD.007xx` pada `PeriodCredit`) sudah tercakup tipe referensi yang dimuat (`E_INVOICE_IDENTIFICATION`, `MONTH`).
+- Sekitar 20 field adalah ID dan versi internal CoreTax: `AggregateIdentifier`, `AggregateVersion`, `*AggregateIdentifier`, `IsDraft`, `IsMigrated`, `IsDelete`, `IsShowCancelInGrid`, `DisplayName`, `DocumentFormAggregateIdentifier`, `DownpaymentParentIdentifier`, `LastUpdatedBy`, `Valid`, dan lainnya.
+
+## Pendekatan
+
+Pilihan yang ditimbang:
+
+- **Semua field form dan status (dipilih).** Field form halaman faktur dan field status dari daftar diambil, field internal tidak. Hasilnya bisa dibaca orang.
+- **Semua field mentah.** Ditolak: menambah ±20 kolom ID internal yang tidak bermakna bagi pembaca.
+
+Aturan yang diputuskan user:
+
+- **Posisi kolom.** Kolom lama tetap di posisinya. Kolom baru ditambahkan setelahnya, supaya rumus atau makro yang membaca kolom lama tidak rusak.
+- **Label kode.** Kode diganti label lewat data referensi, seperti kolom lama. Kode tanpa label ditulis apa adanya.
+- **JSON.** Output JSON memakai kunci baru yang sama.
+- **RecordId.** Ini satu-satunya ID internal yang ikut, sebagai penanda unik faktur.
+
+## Kolom baru
+
+Sumber: `doc` = `FormDataObj.TransactionDocumentData`, `buyer` = `FormDataObj.BuyerInformationData`, `footer` = `TransactionDetailsData.FooterRow`, `payload` = `Payload` dari `view`, `record` = record daftar. "a / b" berarti a, atau b bila a kosong.
+
+**Faktur PK/PM** (setelah PPnBM):
+
+| Kunci | Header | Sumber |
+|---|---|---|
+| `id_tku_penjual` | ID TKU Penjual | `doc.PlaceOfBusinessActivity` |
+| `dokumen_pendukung` | Dokumen Pendukung | `doc.CustomDocument` |
+| `nomor_dokumen` | Nomor Dokumen | `doc.DocumentNumber` |
+| `tanggal_dokumen` | Tanggal Dokumen | `doc.DocumentDate` (tanggal) |
+| `nomor_sp2d` | Nomor SP2D | `doc.SP2DNumber` / `payload.Sp2dNumber` / `record.SP2DNumber` |
+| `uang_muka` | Uang Muka | `doc.DownPayment` |
+| `pelunasan` | Pelunasan | `doc.RestOfPayment` |
+| `masa_pengkreditan` | Masa Pengkreditan | label `doc.PeriodCredit` / `record.PeriodCredit` |
+| `tahun_pengkreditan` | Tahun Pengkreditan | `doc.YearCredit` / `record.YearCredit` |
+| `jenis_id_pembeli` | Jenis ID Pembeli | label `buyer.IDDocument` / `record.IdDocument` |
+| `negara_pembeli` | Negara Pembeli | `buyer.IDDocumentCountry` / `record.IdDocumentCountry` |
+| `nomor_dokumen_pembeli` | Nomor Dokumen Pembeli | `buyer.IDDocumentNumber` / `record.IdDocumentNumber` |
+| `email_pembeli` | Email Pembeli | `buyer.BuyerTaxpayerEmail` |
+| `id_tku_pembeli` | ID TKU Pembeli | `buyer.BussinessCode` (ejaan CoreTax) |
+| `status_pembeli` | Status Pembeli | `payload.BuyerStatus` / `record.BuyerStatus` |
+| `status_esign` | Status e-Sign | `record.ESignStatus` |
+| `penandatangan` | Penandatangan | `record.Signer` |
+| `tanggal_dibuat` | Tanggal Dibuat | `record.CreationDate` (tanggal-jam) |
+| `tanggal_diubah` | Tanggal Diubah | `payload.LastUpdatedDate` / `record.LastUpdatedDate` (tanggal-jam) |
+| `saluran_input` | Saluran Input | `record.ChannelCode` |
+| `metode_input` | Metode Input | `record.InputMethod` |
+| `dilaporkan_penjual` | Dilaporkan Penjual | `record.ReportedBySeller` |
+| `dilaporkan_pembeli` | Dilaporkan Pembeli | `record.ReportedByBuyer` / `payload.ReportedByBuyer` |
+| `nomor_dokumen_amandemen` | Nomor Dokumen Amandemen | `record.AmendedDocumentFormNumber` |
+| `nomor_dokumen_pembatalan` | Nomor Dokumen Pembatalan | `record.CanceledDocumentFormNumber` |
+| `sisa_harga_jual` | Sisa Harga Jual | `record.SellingPriceRemainingAmount` |
+| `sisa_dpp_nilai_lain` | Sisa DPP Nilai Lain | `record.OtherTaxBaseRemainingAmount` |
+| `sisa_ppn` | Sisa PPN | `record.VATRemainingAmount` |
+| `sisa_ppnbm` | Sisa PPnBM | `record.STLGRemainingAmount` |
+| `record_id` | RecordId | `payload.RecordId` / `record.RecordId` |
+
+**Faktur RPK/RPM** (setelah PPnBM Retur):
+
+| Kunci | Header | Sumber |
+|---|---|---|
+| `total_diskon_retur` | Total Diskon Retur | `footer.ReturnDiscountTotal` |
+| `dpp_faktur` | DPP Faktur Asal | `footer.TaxBaseTotal` |
+| `dpp_nilai_lain_faktur` | DPP Nilai Lain Faktur Asal | `footer.OtherTaxBaseTotal` |
+| `ppn_faktur` | PPN Faktur Asal | `footer.VATTotal` |
+| `ppnbm_faktur` | PPnBM Faktur Asal | `footer.STLGTotal` |
+| `batas_dpp_retur` | Batas DPP Retur | `doc.ReturnTaxBaseMax` |
+| `batas_dpp_nilai_lain_retur` | Batas DPP Nilai Lain Retur | `doc.ReturnOtherTaxBaseMax` |
+| `batas_ppn_retur` | Batas PPN Retur | `doc.ReturnVATMax` |
+| `batas_ppnbm_retur` | Batas PPnBM Retur | `doc.ReturnSTLGMax` |
+| `uang_muka`, `pelunasan` | Uang Muka, Pelunasan | `doc.DownPayment`, `doc.RestOfPayment` |
+| `status_pembeli` | Status Pembeli | `payload.BuyerStatus` / `record.BuyerStatus` |
+| `status_esign` | Status e-Sign | `record.ESignStatus` |
+| `pencatat` | Pencatat | `record.Recorder` |
+| `tanggal_persetujuan` | Tanggal Persetujuan | `record.ApprovalDate` (tanggal-jam) |
+| `tanggal_dibuat`, `tanggal_diubah` | Tanggal Dibuat, Tanggal Diubah | `record.CreationDate`, `record.LastUpdatedDate` (tanggal-jam) |
+| `saluran_input`, `metode_input` | Saluran Input, Metode Input | `record.ChannelCode`, `record.InputMethod` |
+| `dilaporkan_penjual`, `dilaporkan_pembeli` | Dilaporkan Penjual, Dilaporkan Pembeli | `record.ReportedBySeller`, `record.ReportedByBuyer` |
+| `nomor_dokumen_pembatalan` | Nomor Dokumen Pembatalan | `record.CanceledDocumentFormNumber` |
+| `record_id` | RecordId | `payload.RecordId` / `record.RecordId` |
+
+**Barang:**
+
+- **PK/PM** (setelah PPnBM): `pakai_dpp_nilai_lain` "Pakai DPP Nilai Lain" ← `Rows[].OtherTaxBaseCheck`.
+- **RPK/RPM** (setelah PPnBM Retur):
+  - `jumlah_asal` "Jumlah Asal" ← `OriginalQuantity`
+  - `pakai_dpp_nilai_lain` ← `OtherTaxBaseCheck`
+  - `pakai_dpp_nilai_lain_retur` "Pakai DPP Nilai Lain Retur" ← `ReturnOtherTaxBaseCheck`
+
+## Aturan nilai
+
+- **Field ya/tidak** ditulis sebagai boolean: TRUE/FALSE di Excel, `true`/`false` di JSON. Bila tidak ada, sel dibiarkan kosong. Untuk fallback "a / b", yang dipakai adalah nilai pertama yang tidak `null`, termasuk `false`.
+- **Tanggal-jam** diambil dari `YYYY-MM-DDTHH:MM:SS` apa adanya, tanpa konversi zona waktu, seperti tanggal di kolom lama.
+  - Excel: tanggal-jam dengan format `dd-mm-yyyy hh:mm:ss`. JSON: `YYYY-MM-DDTHH:MM:SS`.
+  - Tahun ≤ 1 (`0001-01-01`) dianggap kosong.
+  - Teks yang tidak bisa dibaca sebagai tanggal-jam dibaca sebagai tanggal saja. Bila masih gagal, kosong.
+- **Status mentah.** `ChannelCode`, `InputMethod`, `ESignStatus` dan `BuyerStatus` tidak punya tipe referensi yang diketahui, jadi ditulis apa adanya.
+- **Record daftar** diteruskan ke pembuat baris. Tanpa record (`None`), kolom dari daftar kosong.
+
+## Bukan sasaran
+
+- `DownpaymentHistories` tetap tidak diurai. Semua sampel kosong.
+- Field internal tidak diambil.
+- Tidak ada request tambahan ke CoreTax.
+- Kolom lama tidak diubah isi maupun urutannya.
+
+## Pengujian
+
+- **Payload sintetis.** Fixture mendapat field-field baru, dengan data karangan.
+- **Pembuat baris.**
+  - Urutan kolom: kolom lama di depan, persis seperti sebelumnya.
+  - Isi kolom baru, termasuk label kode.
+  - Fallback dari record daftar.
+  - Boolean `false` tidak diganti fallback.
+  - Tanggal-jam dibaca benar, `0001-01-01` kosong.
+  - Tanpa record, kolom daftar kosong.
+- **Action.** Record daftar ikut diteruskan.
+- **Penulis XLSX.** Tanggal-jam ditulis dengan jam, tanggal tetap `dd-mm-yyyy`.
