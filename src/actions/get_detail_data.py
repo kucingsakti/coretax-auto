@@ -105,7 +105,7 @@ class GetDetailDataAction(InvoiceListMixin, BaseAction):
                     failed.append((index, record, answer.get("error") or "Tidak ada data"))
                     continue
                 try:
-                    results[index] = rows_from_payload(payload, self.tax_type, codes)
+                    results[index] = rows_from_payload(payload, self.tax_type, codes, record)
                     self._fetched += 1
                 except IncompleteDetail as e:
                     failed.append((index, record, str(e)))

@@ -3,7 +3,7 @@
 Behaviour is described in docs/superpowers/specs/2026-12-13-get-detail-data-api-design.md.
 """
 import json
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -365,3 +365,15 @@ def test_malformed_payload_fails_only_that_detail(make_action, tmp_path):
     [path] = output_files(tmp_path)
     assert sheet_rows(path, "Gagal")[1] == [["04002", "r2", "Detail tidak terbaca (AttributeError)"]]
     assert [r[0] for r in sheet_rows(path, "Faktur")[1]] == ["04001", "04003"]
+
+
+def test_list_record_fields_reach_xlsx(make_action, tmp_path):
+    signed = dict(rec(1), ESignStatus="DONE", CreationDate="2026-11-03T10:22:11+07:00")
+    a = make_action(FakeListApi([page(signed)]))
+
+    assert a.execute() is True
+
+    [path] = output_files(tmp_path)
+    header, rows = sheet_rows(path, "Faktur")
+    assert rows[0][header.index("Status e-Sign")] == "DONE"
+    assert rows[0][header.index("Tanggal Dibuat")] == datetime(2026, 11, 3, 10, 22, 11)
