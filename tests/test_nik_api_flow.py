@@ -451,3 +451,63 @@ def test_full_names_never_logged(monkeypatch):
     finally:
         log.remove(sink)
     assert lines and not any("BUDI SANTOSO" in line or MASKED in line for line in lines)
+
+
+def test_form_invalid_after_name_failure_clears_status_wp(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE")})  # search/nik fails for nik(1)
+    monkeypatch.setattr(CekNikNpwpAction, "validate_id_on_website", lambda self, *a, **k: ("Invalid", None))
+    rows = [pending_row(1)]
+    assert action_for(rows).execute() is True
+    assert (rows[0]["status"], rows[0]["nama"], rows[0]["status_wp"]) == ("Invalid", "", "")
+
+
+def test_form_valid_after_name_failure_keeps_status_wp(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "INACTIVE")})
+    monkeypatch.setattr(CekNikNpwpAction, "validate_id_on_website", lambda self, *a, **k: ("Valid", "BUDI SANTOSO"))
+    rows = [pending_row(1)]
+    assert action_for(rows).execute() is True
+    assert (rows[0]["status"], rows[0]["nama"], rows[0]["status_wp"]) == ("Valid", "BUDI SANTOSO", "INACTIVE")
+
+
+def test_all_names_failing_refreshes_and_retries_once(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE"), nik(2): (MASKED, "ACTIVE")},
+                 full={nik(1): "BUDI SANTOSO", nik(2): "SITI AMINAH"})
+    form = record_form(monkeypatch)
+    original = FakeApi.full_names
+    tries = []
+
+    def fail_first(self, ids):
+        tries.append(list(ids))
+        if len(tries) == 1:
+            return [{"id": i, "name": "", "error": "HTTP 401"} for i in ids]
+        return original(self, ids)
+
+    monkeypatch.setattr(FakeApi, "full_names", fail_first)
+    driver = MagicMock()
+    rows = [pending_row(1), pending_row(2)]
+    assert action_for(rows, driver=driver).execute() is True
+    assert driver.refresh.call_count == 1 and len(tries) == 2
+    assert [r["nama"] for r in rows] == ["BUDI SANTOSO", "SITI AMINAH"] and form == []
+
+
+def test_partial_name_failure_does_not_refresh(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE"), nik(2): (MASKED, "ACTIVE")},
+                 full={nik(1): "BUDI SANTOSO"})
+    form = record_form(monkeypatch)
+    driver = MagicMock()
+    rows = [pending_row(1), pending_row(2)]
+    assert action_for(rows, driver=driver).execute() is True
+    assert driver.refresh.call_count == 0
+    assert [id_number for _, id_number in form] == [nik(2)]
+
+
+def test_name_failure_then_batch_fallback_sends_both_to_form(monkeypatch):
+    known = {nik(i): (MASKED, "ACTIVE") for i in range(2)}
+    use_fake_api(monkeypatch, known=known, script=[None, FAIL, FAIL])  # batch 2 fails twice; no full names
+    form = record_form(monkeypatch)
+    rows = [pending_row(i) for i in range(600)]
+    assert action_for(rows).execute() is True
+    sent = [id_number for _, id_number in form]
+    assert sorted(sent) == sorted([nik(i) for i in range(500, 600)] + [nik(0), nik(1)])
+    assert len(sent) == len(set(sent))
+    assert not any("*" in (r.get("nama") or "") for r in rows)

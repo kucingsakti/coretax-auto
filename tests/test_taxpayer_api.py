@@ -310,7 +310,7 @@ class FakeXHR {
   open(m, u) { this._r = {method: m, url: u, headers: {}}; }
   setRequestHeader(k, v) { this._r.headers[k] = v; }
   send(body) {
-    this._r.body = JSON.parse(body); this._r.replay = !!this.__coretaxRegReplay; requests.push(this._r);
+    this._r.body = JSON.parse(body); this._r.replay = !!this.__coretaxRegReplay; this._r.timeout = this.timeout || 0; requests.push(this._r);
     active++; maxActive = Math.max(maxActive, active);
     const resp = cfg.responses[this._r.body.nik] || {status: 200, body: {IsSuccessful: true, Payload: null}};
     this.status = resp.status;
@@ -384,3 +384,17 @@ def test_name_script_without_headers_sends_nothing(tmp_path):
     out = run_names(tmp_path, [ID_A], {}, auth=None)
     assert out["result"] == [{"id": ID_A, "name": "", "error": "Header belum tertangkap"}]
     assert out["requests"] == []
+
+
+@needs_node
+def test_name_script_requests_have_a_timeout(tmp_path):
+    out = run_names(tmp_path, [ID_A], {ID_A: nik_body("BUDI")})
+    assert out["requests"][0]["timeout"] == 5000
+
+
+def test_full_names_script_timeout_covers_a_chunk_of_slow_requests():
+    d = MagicMock()
+    d.execute_async_script.return_value = [{"id": ID_A, "name": "X", "error": None}]
+    TaxpayerApi(d).full_names([ID_A])
+    d.set_script_timeout.assert_called_once_with(tp_mod.NAME_SCRIPT_TIMEOUT)
+    assert tp_mod.NAME_SCRIPT_TIMEOUT >= tp_mod.NAME_CHUNK * tp_mod.NAME_REQUEST_TIMEOUT_MS / 1000

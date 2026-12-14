@@ -325,7 +325,9 @@ class CekNikNpwpAction(BaseAction):
         """
         Set the full name of found taxpayers whose name CoreTax masked.
 
-        Asks search/nik NAME_CHUNK IDs per call. A row gets "Valid" with the full
+        Asks search/nik NAME_CHUNK IDs per call; when every answer of a call
+        fails (expired token, server trouble) the page is refreshed and the call
+        asked once more. A row gets "Valid" with the full
         name; when search/nik fails, has no name or answers masked again, the
         row keeps its old name, gets status_wp and is appended to `leftover`
         for the form. A masked name is never written to a row.
@@ -342,7 +344,20 @@ class CekNikNpwpAction(BaseAction):
             if self.is_stop_requested():
                 return False
             sub = ids[start:start + NAME_CHUNK]
-            answers = {a.get("id"): a for a in api.full_names(sub)}
+            answer_list = api.full_names(sub)
+            if all(a.get("error") for a in answer_list):
+                log.warning("API CoreTax: semua permintaan nama gagal, halaman di-refresh dan dicoba ulang")
+                try:
+                    self.driver.refresh()
+                    refreshed = True
+                except Exception as e:
+                    log.warning(f"API CoreTax: halaman gagal di-refresh ({type(e).__name__})")
+                    refreshed = False
+                if refreshed and api.wait_for_auth(should_stop=self.is_stop_requested):
+                    answer_list = api.full_names(sub)
+                if self.is_stop_requested():
+                    return False
+            answers = {a.get("id"): a for a in answer_list}
             in_sub = set(sub)
             for item, id_number in pending:
                 if id_number not in in_sub:
@@ -413,6 +428,7 @@ class CekNikNpwpAction(BaseAction):
                 item['validation_result'] = 'Invalid'
                 item['status'] = 'Invalid'
                 item['nama'] = ''
+                item['status_wp'] = ''
                 self._counts["invalid"] += 1
                 consecutive_errors = 0
             else:

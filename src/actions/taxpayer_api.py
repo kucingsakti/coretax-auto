@@ -21,6 +21,8 @@ AUTH_TIMEOUT = 15.0  # seconds to wait for the page's own registrationportal req
 AUTH_POLL = 0.5
 SCRIPT_TIMEOUT = 60  # seconds for one lookup request
 NAME_CHUNK = 25  # IDs per search/nik script call (~50 ms each, sent one after another)
+NAME_REQUEST_TIMEOUT_MS = 5000  # one search/nik request; a hung request ends as an error
+NAME_SCRIPT_TIMEOUT = NAME_CHUNK * NAME_REQUEST_TIMEOUT_MS // 1000 + 15  # seconds for one call
 
 # Registered for every new document (CDP), so the requests the e-Bupot page sends
 # while it loads are seen. Replays made by LOOKUP_SCRIPT are never captured.
@@ -125,6 +127,7 @@ NAME_SCRIPT = """
             var x = new XMLHttpRequest();
             x.__coretaxRegReplay = true;
             x.open('POST', location.origin + '/registrationportal/api/search/nik');
+            x.timeout = __TIMEOUT_MS__;
             Object.keys(headers).forEach(function (k) { x.setRequestHeader(k, headers[k]); });
             x.onloadend = function () {
                 var r;
@@ -139,7 +142,7 @@ NAME_SCRIPT = """
         }
     };
     next(0);
-"""
+""".replace("__TIMEOUT_MS__", str(NAME_REQUEST_TIMEOUT_MS))
 
 
 def is_masked(name: Optional[str]) -> bool:
@@ -201,7 +204,7 @@ class TaxpayerApi:
         Every ID gets an error when the script fails or answers out of shape.
         """
         try:
-            self.driver.set_script_timeout(SCRIPT_TIMEOUT)
+            self.driver.set_script_timeout(NAME_SCRIPT_TIMEOUT)
             answer = self.driver.execute_async_script(NAME_SCRIPT, ids)
         except Exception as e:  # script timeout, page unloaded by a redirect, ...
             return [{"id": i, "name": "", "error": type(e).__name__} for i in ids]
