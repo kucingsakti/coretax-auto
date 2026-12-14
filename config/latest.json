@@ -1,7 +1,7 @@
 {
-  "version": "1.0.22",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.22.zip",
-  "release_date": "2026-12-14T09:32:35.817464+00:00",
-  "notes": "v1.0.22: Cek NIK/NPWP kini mengisi nama lengkap orang pribadi (sebelumnya tersensor dengan *); data Valid yang namanya tersensor dari v1.0.20/v1.0.21 otomatis dicek ulang.",
-  "sha256": "599687567a87089664eef04bd5bed3d944c0258042367f0a3c985cc5d62a6a8b"
+  "version": "1.0.23",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.23.zip",
+  "release_date": "2026-12-14T09:43:23.343265+00:00",
+  "notes": "v1.0.23: progres Cek NIK/NPWP tidak lagi mundur saat mengambil nama lengkap atau pindah ke cara lama (form e-Bupot).",
+  "sha256": "7e45a9f98effec66b4550ee799a21ea7d5aca2613d548d29e2a361266dbf4b44"
 }
