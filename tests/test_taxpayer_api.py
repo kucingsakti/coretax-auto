@@ -84,6 +84,33 @@ def test_failed_on_http_error_or_error_text():
     assert not TaxpayerApi.failed({"status": 200, "found": [], "error": None})
 
 
+def test_lookup_exception_is_failure():
+    from selenium.common.exceptions import TimeoutException
+    d = MagicMock()
+    d.execute_async_script.side_effect = TimeoutException("script timeout")
+    r = TaxpayerApi(d).lookup([ID_A])
+    assert TaxpayerApi.failed(r) and r["found"] == [] and r["error"] == "TimeoutException"
+
+
+def test_wait_for_auth_treats_script_error_as_not_ready(monkeypatch):
+    fake = FakeTime()
+    monkeypatch.setattr(tp_mod.time, "monotonic", fake.monotonic)
+    monkeypatch.setattr(tp_mod.time, "sleep", fake.sleep)
+    d = MagicMock()
+    d.execute_script.side_effect = [RuntimeError("document unloaded"), True]
+    assert TaxpayerApi(d).wait_for_auth(timeout=15) is True
+
+
+def test_wait_for_auth_returns_at_once_on_stop(monkeypatch):
+    fake = FakeTime()
+    monkeypatch.setattr(tp_mod.time, "monotonic", fake.monotonic)
+    monkeypatch.setattr(tp_mod.time, "sleep", fake.sleep)
+    d = MagicMock()
+    d.execute_script.return_value = False
+    assert TaxpayerApi(d).wait_for_auth(timeout=15, should_stop=lambda: True) is False
+    assert fake.now < 1
+
+
 # --- the page scripts, run in Node with a fake XMLHttpRequest -----------------
 
 NODE_HARNESS = """

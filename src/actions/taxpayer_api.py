@@ -9,7 +9,7 @@ come back to Python: the rest of the answer (contact details, address, family) i
 dropped inside the page.
 """
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 BATCH_SIZE = 100  # IDs per request (200 answered in ~150 ms when tested)
 BATCH_DELAY = 1.0  # seconds between requests
@@ -105,12 +105,22 @@ class TaxpayerApi:
             return False
 
     def has_auth(self) -> bool:
-        return bool(self.driver.execute_script(HAS_AUTH_SCRIPT))
+        """True once headers were captured; False also while the page cannot run scripts."""
+        try:
+            return bool(self.driver.execute_script(HAS_AUTH_SCRIPT))
+        except Exception:
+            return False
 
-    def wait_for_auth(self, timeout: float = AUTH_TIMEOUT) -> bool:
-        """True once the page has sent a registrationportal request with a token."""
+    def wait_for_auth(self, timeout: float = AUTH_TIMEOUT,
+                      should_stop: Optional[Callable[[], bool]] = None) -> bool:
+        """True once the page has sent a registrationportal request with a token.
+
+        False after `timeout` seconds, or at once when `should_stop()` is True.
+        """
         deadline = time.monotonic() + timeout
         while True:
+            if should_stop is not None and should_stop():
+                return False
             if self.has_auth():
                 return True
             if time.monotonic() >= deadline:
@@ -119,8 +129,11 @@ class TaxpayerApi:
 
     def lookup(self, ids: list) -> dict:
         """{"status", "found": [{"id", "name", "status_wp"}], "error"} for one request."""
-        self.driver.set_script_timeout(SCRIPT_TIMEOUT)
-        answer = self.driver.execute_async_script(LOOKUP_SCRIPT, ids)
+        try:
+            self.driver.set_script_timeout(SCRIPT_TIMEOUT)
+            answer = self.driver.execute_async_script(LOOKUP_SCRIPT, ids)
+        except Exception as e:  # script timeout, page unloaded by a redirect, ...
+            return {"status": 0, "found": [], "error": type(e).__name__}
         if not answer:
             return {"status": 0, "found": [], "error": "Tidak ada jawaban"}
         return answer

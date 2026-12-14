@@ -238,7 +238,9 @@ class CekNikNpwpAction(BaseAction):
             ("stopped", []) when the user pressed Stop (undecided rows untouched),
             ("fallback", leftover) with the pairs the API did not decide.
         """
-        if not api.wait_for_auth():
+        if not api.wait_for_auth(should_stop=self.is_stop_requested):
+            if self.is_stop_requested():
+                return ("stopped", [])
             log.warning("API CoreTax: header permintaan belum tertangkap")
             return ("fallback", pending)
 
@@ -255,9 +257,16 @@ class CekNikNpwpAction(BaseAction):
             result = api.lookup(chunk)
             if api.failed(result):
                 log.warning(f"API CoreTax: permintaan gagal ({result.get('status')} {result.get('error')}), dicoba ulang")
-                self.driver.refresh()
-                if api.wait_for_auth():
+                try:
+                    self.driver.refresh()
+                    refreshed = True
+                except Exception as e:
+                    log.warning(f"API CoreTax: halaman gagal di-refresh ({type(e).__name__})")
+                    refreshed = False
+                if refreshed and api.wait_for_auth(should_stop=self.is_stop_requested):
                     result = api.lookup(chunk)
+                if self.is_stop_requested():
+                    return ("stopped", [])
             if api.failed(result):
                 log.warning(f"API CoreTax: permintaan tetap gagal ({result.get('status')} {result.get('error')})")
                 rest = set(id_number for later in chunks[index:] for id_number in later)

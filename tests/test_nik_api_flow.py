@@ -37,7 +37,10 @@ class FakeApi:
         self.events.append("install_capture")
         return self.capture
 
-    def wait_for_auth(self, timeout=15.0):
+    def wait_for_auth(self, timeout=15.0, should_stop=None):
+        self.should_stop = should_stop
+        if callable(self.auth):
+            return self.auth()
         return self.auth
 
     def lookup(self, ids):
@@ -265,3 +268,33 @@ def test_api_logs_no_names(monkeypatch):
     finally:
         log.remove(sink)
     assert lines and not any("BUDI SANTOSO" in line for line in lines)
+
+
+def test_refresh_error_falls_back_to_form(monkeypatch):
+    use_fake_api(monkeypatch, script=[FAIL])
+    form = record_form(monkeypatch)
+    driver = MagicMock()
+    driver.refresh.side_effect = RuntimeError("document unloaded")
+    rows = [pending_row(1), pending_row(2)]
+    action = action_for(rows, driver=driver)
+    assert action.execute() is True
+    assert all(r["status"] == "Pending" for r in rows)
+    assert [id_number for _, id_number in form] == [nik(1), nik(2)]
+
+
+def test_auth_wait_gets_stop_check_and_stop_is_not_fallback(monkeypatch):
+    holder = {}
+
+    def stop_while_waiting():
+        holder["action"].set_stop_flag(True)
+        return False
+
+    use_fake_api(monkeypatch, auth=stop_while_waiting)
+    form = record_form(monkeypatch)
+    rows = [pending_row(1)]
+    action = holder["action"] = action_for(rows)
+    assert action.execute() is False
+    api = FakeApi.instances[0]
+    assert api.should_stop is not None and api.should_stop() is True
+    assert form == [] and rows[0]["status"] == "Pending"
+    assert action.progress_messages[-1] == "Proses dihentikan oleh user"
