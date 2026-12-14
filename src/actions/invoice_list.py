@@ -8,6 +8,7 @@ import time
 from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
+from src.actions.einvoice_nav import open_einvoice_dashboard
 from src.actions.invoice_filters import InvoiceFilterError, apply_invoice_filters
 from src.actions.pdf_api import LIST_PAGE_ROWS, menu_for
 from src.models.enums import TaxType
@@ -40,11 +41,7 @@ class InvoiceListMixin:
         try:
             # 1. Navigation Step 1: Dashboard
             try:
-                dashboard_link = self.driver.find_element(
-                    By.CSS_SELECTOR, 'li a[href*="/e-invoice-portal/id-ID/e-invoice-dashboard"]'
-                )
-                dashboard_li = dashboard_link.find_element(By.XPATH, "./..")
-                self._click_menu(dashboard_li)
+                open_einvoice_dashboard(self.driver, self.browser_controller, click=self._click_menu)
                 self.update_progress("Menunggu loading Dashboard...", 10)
                 time.sleep(5)  # Wait for load
             except Exception as e:

@@ -8,6 +8,7 @@ from typing import List
 from selenium.webdriver.common.by import By
 
 from src.actions.base_action import BaseAction
+from src.actions.einvoice_nav import open_einvoice_dashboard
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
@@ -256,12 +257,7 @@ class DownloadXLSXAction(BaseAction):
         try:
             # 1. Navigation Step 1: Dashboard
             try:
-                dashboard_link = self.driver.find_element(
-                    By.CSS_SELECTOR,
-                    'li a[href*="/e-invoice-portal/id-ID/e-invoice-dashboard"]',
-                )
-                dashboard_li = dashboard_link.find_element(By.XPATH, "./..")
-                dashboard_li.click()
+                open_einvoice_dashboard(self.driver, self.browser_controller)
                 self.update_progress("Menunggu loading Dashboard...", 10)
                 time.sleep(5)
             except Exception as e:

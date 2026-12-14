@@ -79,3 +79,47 @@ def test_pdf_navigate_installs_capture_before_filters(monkeypatch):
 
     assert a._navigate_and_filter() is True
     assert order == ["capture", "filters"]
+
+
+HOME = "https://coretaxdjp.pajak.go.id/home-portal/id-ID/"
+EINVOICE_DASHBOARD = "https://coretaxdjp.pajak.go.id/e-invoice-portal/id-ID/e-invoice-dashboard"
+
+
+def test_navigate_from_home_opens_dashboard_by_url(action_setup):
+    """The home portal's new sidebar has no e-Faktur dashboard link (seen live 2026-12-14)."""
+    action_cls, _apply = action_setup
+    a = make(action_cls)
+    a.driver.current_url = HOME
+    a.browser_controller.navigate.return_value = True
+
+    assert a._navigate_and_filter() is True
+
+    a.browser_controller.navigate.assert_called_once_with(EINVOICE_DASHBOARD)
+    selectors = [c.args[1] for c in a.driver.find_element.call_args_list]
+    assert not any("e-invoice-dashboard" in s for s in selectors)
+
+
+def test_navigate_reports_failed_dashboard_load(action_setup):
+    action_cls, _apply = action_setup
+    a = make(action_cls)
+    a.driver.current_url = HOME
+    a.browser_controller.navigate.return_value = False
+    messages = []
+    a.set_progress_callback(lambda m, p=0: messages.append(m))
+
+    assert a._navigate_and_filter() is False
+    assert "ERROR: Gagal membuka halaman Dashboard" in messages
+
+
+def test_cek_import_from_home_opens_dashboard_by_url(monkeypatch):
+    import src.actions.cek_import_coretax as imp_mod
+
+    monkeypatch.setattr(imp_mod.time, "sleep", lambda *_a, **_k: None)
+    monkeypatch.setattr(imp_mod, "apply_invoice_filters", MagicMock(), raising=False)
+    a = imp_mod.CekImportCoreTaxAction(TaxType.PAJAK_KELUARAN, MagicMock(), "x.xlsx", MagicMock())
+    a.driver.current_url = HOME
+    a.browser_controller.navigate.return_value = True
+
+    a._navigate_and_filter()
+
+    a.browser_controller.navigate.assert_called_once_with(EINVOICE_DASHBOARD)
