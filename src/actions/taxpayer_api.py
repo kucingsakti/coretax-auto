@@ -11,8 +11,8 @@ dropped inside the page.
 import time
 from typing import Callable, Optional
 
-BATCH_SIZE = 100  # IDs per request (200 answered in ~150 ms when tested)
-BATCH_DELAY = 1.0  # seconds between requests
+BATCH_SIZE = 500  # IDs per request: ~0.16 s each; above 1000 the time grows faster than the count
+BATCH_DELAY = 0.2  # seconds between requests (10 x 500 back-to-back were answered without throttling)
 AUTH_TIMEOUT = 15.0  # seconds to wait for the page's own registrationportal request
 AUTH_POLL = 0.5
 SCRIPT_TIMEOUT = 60  # seconds for one lookup request

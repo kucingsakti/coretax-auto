@@ -18,6 +18,12 @@ ID_B = "3201234567890124"
 
 # --- Python side -------------------------------------------------------------
 
+def test_batch_size_and_delay_match_measured_sweet_spot():
+    # measured 2026-12-14: 500 IDs answer in ~0.16 s; 10 x 500 back-to-back in 1.1 s
+    assert tp_mod.BATCH_SIZE == 500
+    assert tp_mod.BATCH_DELAY == 0.2
+
+
 def test_install_capture_registers_script_for_new_documents():
     d = MagicMock()
     assert TaxpayerApi(d).install_capture() is True

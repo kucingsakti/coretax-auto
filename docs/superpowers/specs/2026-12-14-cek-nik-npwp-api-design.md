@@ -24,7 +24,7 @@ Fitur Cek NIK NPWP sekarang mengetik tiap nomor di form e-Bupot, menekan Tab, la
 
 ## Tujuan
 
-- Validasi memakai `getTaxpayerDetail`, 100 nomor per permintaan.
+- Validasi memakai `getTaxpayerDetail`, 500 nomor per permintaan (semula 100; lihat "Pengukuran kecepatan").
 - Arti hasil sama dengan sekarang: ditemukan = Valid (apa pun status WP-nya), tidak ditemukan = Invalid, gagal memeriksa = Error.
 - Kolom baru `status_wp` (ACTIVE/INACTIVE) di tabel, ekspor Excel dan impor ulang.
 
@@ -62,7 +62,7 @@ Polanya sama dengan `pdf_api.py`: header ditangkap dan dipakai ulang di dalam ha
 - `execute()` dengan API:
   1. Tiap baris diproses dengan aturan yang sama seperti sekarang: Valid dilewati, format salah → Invalid, tanpa nomor → dilewati. Pemilihan nomornya juga sama: NIK kalau formatnya benar, selain itu NPWP.
   2. Pasang penangkap header, buka halaman e-Bupot, lalu tunggu header tertangkap paling lama 15 detik.
-  3. Nomor unik dikirim 100 per permintaan, dengan jeda 1 detik antar kelompok. Stop dicek sebelum tiap kelompok.
+  3. Nomor unik dikirim 500 per permintaan, dengan jeda 0,2 detik antar kelompok. Stop dicek sebelum tiap kelompok.
   4. Hasil per baris:
      - ditemukan → `status` Valid, `nama` terisi, `status_wp` terisi;
      - tidak ditemukan → `status` Invalid, `nama` dan `status_wp` dikosongkan.
@@ -96,7 +96,7 @@ Polanya sama dengan `pdf_api.py`: header ditangkap dan dipakai ulang di dalam ha
 - Driver palsu (MagicMock) dan data sintetis:
   - pemetaan ditemukan/tidak ditemukan;
   - nomor kembar;
-  - pembagian 100 per kelompok;
+  - pembagian 500 per kelompok;
   - retry lalu cadangan ke cara lama;
   - header tidak tertangkap → cadangan;
   - Stop di antara kelompok;
@@ -105,6 +105,19 @@ Polanya sama dengan `pdf_api.py`: header ditangkap dan dipakai ulang di dalam ha
 - Skrip lookup diuji dengan Node dan XHR palsu, seperti `tests/test_session_keepalive.py`: hanya `id`/`name`/`status_wp` yang dikembalikan, dan kegagalan HTTP/`IsSuccessful` terbaca sebagai gagal.
 - Test lama untuk cara form tetap jalan dengan `use_api=False`.
 - Uji langsung di CoreTax sebelum rilis: NPWP UNICHELL, nomor palsu, dan NIK uji dari user. NIK uji itu tidak ditulis ke repo.
+
+## Pengukuran kecepatan (2026-12-14, setelah rilis v1.0.20)
+
+Diukur langsung dengan nomor sintetis yang tidak terdaftar, plus dua penanda yang terdaftar (selalu terbaca benar):
+
+| Uji | Hasil |
+|---|---|
+| Membuka halaman e-Bupot | 4,4 detik, header tertangkap 0,5 detik kemudian |
+| 1 permintaan: 100 / 500 / 1.000 / 2.000 / 5.000 nomor | 74 ms / 161 ms / 318 ms / 961 ms / 5,7 detik |
+| 10 × 500 nomor berturut-turut tanpa jeda | 1,1 detik, semua 200, tanpa pembatasan |
+| 4 × 500 / 8 × 500 paralel | 0,12 / 0,16 detik |
+
+Keputusan user: 500 nomor per kelompok dengan jeda 0,2 detik, berurutan (tidak paralel, agar tidak membanjiri server DJP). Jeda tetap 3 detik setelah membuka halaman hanya dipakai cara lama (form). Perkiraan untuk 5.000 nomor: dari ±62 detik menjadi ±8 detik.
 
 ## Diserahkan ke pembangun
 

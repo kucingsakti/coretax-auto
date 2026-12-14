@@ -104,7 +104,7 @@ class CekNikNpwpAction(BaseAction):
 
         1. Rows are prepared first: rows already "Valid" are skipped, a malformed
            ID is "Invalid" without asking CoreTax, rows without an ID are skipped.
-        2. With use_api, the remaining IDs are checked 100 at a time through
+        2. With use_api, the remaining IDs are checked BATCH_SIZE (500) at a time through
            search/getTaxpayerDetail (see src/actions/taxpayer_api.py): found =
            "Valid" with name and status_wp, not found = "Invalid".
         3. IDs the API could not decide (no captured headers, a batch that keeps
@@ -147,9 +147,6 @@ class CekNikNpwpAction(BaseAction):
                 self.update_progress(f"Error: Gagal membuka URL - {str(e)}", 100)
                 return False
 
-            # Wait for page to load (the loops below honour a Stop request)
-            self._sleep_unless_stopped(3)
-
             if api is not None and pending:
                 outcome, pending = self._validate_via_api(api, pending)
                 if outcome == "stopped":
@@ -159,6 +156,11 @@ class CekNikNpwpAction(BaseAction):
                 if outcome == "fallback":
                     log.warning(f"API CoreTax tidak tersedia, {len(pending)} nomor dicek lewat form e-Bupot")
                     self.update_progress("API CoreTax tidak tersedia, lanjut cara lama (form e-Bupot)", 10)
+
+            if pending and api is None:
+                # The form needs the page settled; the API path already waited for
+                # the page's own request, so this pause is for the form only
+                self._sleep_unless_stopped(3)
 
             if pending and not self._validate_via_form(pending):
                 return False

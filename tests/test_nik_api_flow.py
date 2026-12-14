@@ -103,12 +103,12 @@ def test_api_marks_found_valid_and_missing_invalid(monkeypatch):
     assert action.progress_messages[-1] == "Selesai: 1 valid, 1 invalid, 0 error dari 2 data"
 
 
-def test_api_sends_100_per_request(monkeypatch):
+def test_api_sends_500_per_request(monkeypatch):
     use_fake_api(monkeypatch)
     record_form(monkeypatch)
-    rows = [pending_row(i) for i in range(250)]
+    rows = [pending_row(i) for i in range(1250)]
     assert action_for(rows).execute() is True
-    assert [len(c) for c in FakeApi.instances[0].calls] == [100, 100, 50]
+    assert [len(c) for c in FakeApi.instances[0].calls] == [500, 500, 250]
     assert all(r["status"] == "Invalid" for r in rows)
 
 
@@ -187,13 +187,13 @@ def test_api_retry_after_refresh_succeeds(monkeypatch):
 def test_api_failure_after_retry_falls_back_for_rest(monkeypatch):
     use_fake_api(monkeypatch, script=[None, FAIL, FAIL])
     form = record_form(monkeypatch)
-    rows = [pending_row(i) for i in range(150)]
+    rows = [pending_row(i) for i in range(750)]
     action = action_for(rows)
     assert action.execute() is True
-    assert all(r["status"] == "Invalid" for r in rows[:100])
-    assert all(r["status"] == "Pending" for r in rows[100:])
-    assert [item["nik"] for item, _ in form] == [nik(i) for i in range(100, 150)]
-    assert [id_number for _, id_number in form] == [nik(i) for i in range(100, 150)]
+    assert all(r["status"] == "Invalid" for r in rows[:500])
+    assert all(r["status"] == "Pending" for r in rows[500:])
+    assert [item["nik"] for item, _ in form] == [nik(i) for i in range(500, 750)]
+    assert [id_number for _, id_number in form] == [nik(i) for i in range(500, 750)]
     assert "API CoreTax tidak tersedia, lanjut cara lama (form e-Bupot)" in action.progress_messages
 
 
@@ -217,7 +217,7 @@ def test_capture_install_failure_uses_form(monkeypatch):
 def test_stop_between_batches_leaves_rest_untouched(monkeypatch):
     use_fake_api(monkeypatch)
     form = record_form(monkeypatch)
-    rows = [pending_row(i) for i in range(150)]
+    rows = [pending_row(i) for i in range(750)]
     action = action_for(rows)
     original = FakeApi.lookup
 
@@ -229,7 +229,7 @@ def test_stop_between_batches_leaves_rest_untouched(monkeypatch):
     monkeypatch.setattr(FakeApi, "lookup", lookup_then_stop)
     assert action.execute() is False
     assert len(FakeApi.instances[0].calls) == 1
-    assert all(r["status"] == "Pending" for r in rows[100:]) and form == []
+    assert all(r["status"] == "Pending" for r in rows[500:]) and form == []
     assert action.progress_messages[-1] == "Proses dihentikan oleh user"
 
 
@@ -298,3 +298,30 @@ def test_auth_wait_gets_stop_check_and_stop_is_not_fallback(monkeypatch):
     assert api.should_stop is not None and api.should_stop() is True
     assert form == [] and rows[0]["status"] == "Pending"
     assert action.progress_messages[-1] == "Proses dihentikan oleh user"
+
+
+def record_sleeps(monkeypatch):
+    sleeps = []
+
+    def fake_sleep(self, seconds, slice_seconds=0.2):
+        sleeps.append(seconds)
+        return self.is_stop_requested()
+
+    monkeypatch.setattr(CekNikNpwpAction, "_sleep_unless_stopped", fake_sleep)
+    return sleeps
+
+
+def test_api_path_skips_fixed_page_wait_and_waits_0_2_between_batches(monkeypatch):
+    use_fake_api(monkeypatch)
+    record_form(monkeypatch)
+    sleeps = record_sleeps(monkeypatch)
+    rows = [pending_row(i) for i in range(1250)]
+    assert action_for(rows).execute() is True
+    assert sleeps == [0.2, 0.2]
+
+
+def test_form_path_keeps_fixed_page_wait(monkeypatch):
+    record_form(monkeypatch)
+    sleeps = record_sleeps(monkeypatch)
+    assert action_for([pending_row(1)], use_api=False).execute() is True
+    assert sleeps == [3]
