@@ -1,7 +1,7 @@
 {
-  "version": "1.0.19",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.19.zip",
-  "release_date": "2026-12-14T07:49:54.469275+00:00",
-  "notes": "v1.0.19: memperbaiki 'Gagal membuka halaman Dashboard' setelah login (menu Home CoreTax berubah); aplikasi kini langsung membuka dashboard e-Faktur tanpa perlu klik menu e-Faktur manual.",
-  "sha256": "e3bf752fae480f8891be031dc81f1c04d222c6f19b67c65879d3fe09c1e1298a"
+  "version": "1.0.20",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.20.zip",
+  "release_date": "2026-12-14T08:34:34.858150+00:00",
+  "notes": "v1.0.20: Cek NIK/NPWP kini lewat API CoreTax (100 nomor sekaligus, jauh lebih cepat) dengan cara lama sebagai cadangan; tambah kolom Status WP (ACTIVE/INACTIVE) di tabel, ekspor dan impor Excel.",
+  "sha256": "2bbce1d8807afc0124e809f9a413f13f8457796c6eac626b80df7b6ed0ae31ec"
 }
