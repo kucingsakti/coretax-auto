@@ -55,7 +55,7 @@ def test_nik_string_float_suffix_keeps_precision():
 def _run_execute(monkeypatch, fake_driver, rows):
     import time
     monkeypatch.setattr(time, "sleep", lambda *_: None)
-    action = CekNikNpwpAction(None, fake_driver, rows)
+    action = CekNikNpwpAction(None, fake_driver, rows, use_api=False)
     calls = []
 
     def fake_validate(id_number, previous_name):

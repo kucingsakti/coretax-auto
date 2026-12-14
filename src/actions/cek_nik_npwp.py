@@ -3,6 +3,7 @@
 from typing import Callable, Optional
 from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
 from src.actions.base_action import BaseAction
+from src.actions.taxpayer_api import BATCH_DELAY, BATCH_SIZE, TaxpayerApi
 from src.models.enums import TaxType
 from src.utils.logger import log
 from src.utils.validation_timing import ValidationTimingConfig
@@ -78,49 +79,40 @@ class CekNikNpwpAction(BaseAction):
     # session/website problem rather than bad data)
     MAX_CONSECUTIVE_ERRORS = 5
 
-    def __init__(self, tax_type: TaxType, driver, nik_npwp_data: list):
+    def __init__(self, tax_type: TaxType, driver, nik_npwp_data: list,
+                 use_api: Optional[bool] = None):
         """
         Initialize Cek NIK NPWP action
 
         Args:
             tax_type: Type of tax (not used for this action but required by base)
-            driver: Selenium WebDriver instance (not used for this action but required by base)
+            driver: Selenium WebDriver instance
             nik_npwp_data: List of dictionaries containing NIK and NPWP data
+            use_api: Check through the CoreTax getTaxpayerDetail API (None: follow
+                the validation.use_api setting); False always uses the e-Bupot form
         """
         super().__init__(tax_type, driver)
         self.nik_npwp_data = nik_npwp_data
+        self.use_api = bool(config.get("validation.use_api", True)) if use_api is None else bool(use_api)
         # Initialize timing configuration for validation operations
         self.timing_config = ValidationTimingConfig(config)
+        self._counts = {"valid": 0, "invalid": 0, "error": 0, "validated": 0}
 
     def execute(self) -> bool:
         """
-        Execute the action - validate NIK/NPWP through CoreTax website.
-        
-        This method ensures sequential processing of all NIK/NPWP entries.
-        Each validation completes fully before the next one begins, preventing
-        concurrent validation attempts and ensuring data integrity.
-        
-        Sequential Processing Workflow:
-        1. Navigate to CoreTax website
-        2. For each NIK/NPWP entry:
-           a. Skip entries that are already "Valid"
-           b. Validate the entry using validate_id_on_website()
-              (which clears the Name and NIK/NPWP fields before every input)
-           c. Store the result: "Valid" (with name), "Invalid" (CoreTax
-              "not found" popup) or "Error" (website/session problem; the
-              existing name is kept and the entry is retried on the next run)
-           d. Wait the configured inter-validation delay
-        3. Log final results
+        Validate the NIK/NPWP rows through CoreTax.
 
-        The run stops (returns False) when the user presses Stop, leaving the
-        current entry untouched, or after MAX_CONSECUTIVE_ERRORS consecutive
-        "Error" results, which usually means the login session has expired.
+        1. Rows are prepared first: rows already "Valid" are skipped, a malformed
+           ID is "Invalid" without asking CoreTax, rows without an ID are skipped.
+        2. With use_api, the remaining IDs are checked 100 at a time through
+           search/getTaxpayerDetail (see src/actions/taxpayer_api.py): found =
+           "Valid" with name and status_wp, not found = "Invalid".
+        3. IDs the API could not decide (no captured headers, a batch that keeps
+           failing) and every ID when the API is off go through the e-Bupot form,
+           one at a time, as before.
 
-        Returns:
-            bool: True if action completed successfully, False if errors occurred
-            
-        Raises:
-            No exceptions are raised - all errors are caught and logged
+        Returns False when the user presses Stop (unchecked rows stay untouched),
+        after MAX_CONSECUTIVE_ERRORS consecutive form errors, or on an error.
         """
         try:
             self.update_progress("Memulai validasi NIK NPWP...", 5)
@@ -130,16 +122,18 @@ class CekNikNpwpAction(BaseAction):
                 self.update_progress("Tidak ada data untuk diproses", 100)
                 return False
 
+            self._counts = {"valid": 0, "invalid": 0, "error": 0, "validated": 0}
             total_items = len(self.nik_npwp_data)
-            validated_count = 0
-            valid_count = 0
-            invalid_count = 0
+            log.info(f"Validasi {total_items} data NIK/NPWP ({'API' if self.use_api else 'form e-Bupot'})")
 
-            # Log the start of sequential processing
-            log.info("=" * 80)
-            log.info(f"SEQUENTIAL PROCESSING: Starting validation of {total_items} NIK/NPWP entries")
-            log.info("Each entry will complete its full validation cycle before the next begins")
-            log.info("=" * 80)
+            pending = self._prepare_rows()
+
+            api = None
+            if self.use_api:
+                api = TaxpayerApi(self.driver)
+                if not api.install_capture():
+                    log.warning("API CoreTax: penangkap header tidak terpasang, pakai cara lama (form e-Bupot)")
+                    api = None
 
             # Navigate to CoreTax URL
             url = "https://coretaxdjp.pajak.go.id/withholding-slips-portal/id-ID/ebupotbpu/create"
@@ -153,154 +147,222 @@ class CekNikNpwpAction(BaseAction):
                 self.update_progress(f"Error: Gagal membuka URL - {str(e)}", 100)
                 return False
 
-            # Wait for page to load (the loop below honours a Stop request)
+            # Wait for page to load (the loops below honour a Stop request)
             self._sleep_unless_stopped(3)
 
-            # Name of the previous valid entry (logging only: the Name field is
-            # cleared before every input, so detection never compares with it)
-            previous_name = None
-            error_count = 0
-            consecutive_errors = 0
-            stopped = False
-
-            # Flag to track if a validation is currently in progress
-            # This ensures no concurrent validation attempts
-            validation_in_progress = False
-
-            # Process each NIK/NPWP sequentially
-            for idx, item in enumerate(self.nik_npwp_data):
-                # Check for stop request before starting each validation
-                if self.is_stop_requested():
-                    log.warning(f"SEQUENTIAL PROCESSING: Stop requested at entry {idx + 1}/{total_items}")
+            if api is not None and pending:
+                outcome, pending = self._validate_via_api(api, pending)
+                if outcome == "stopped":
+                    log.warning("API CoreTax: dihentikan oleh user")
                     self.update_progress("Proses dihentikan oleh user", 100)
                     return False
+                if outcome == "fallback":
+                    log.warning(f"API CoreTax tidak tersedia, {len(pending)} nomor dicek lewat form e-Bupot")
+                    self.update_progress("API CoreTax tidak tersedia, lanjut cara lama (form e-Bupot)", 10)
 
-                # Verify no validation is currently in progress (safety check)
-                if validation_in_progress:
-                    log.error(f"SEQUENTIAL PROCESSING ERROR: Validation already in progress when starting entry {idx + 1}")
-                    return False
-
-                # Log the start of this validation in the sequence
-                log.info("-" * 80)
-                log.info(f"SEQUENTIAL PROCESSING: Starting entry {idx + 1}/{total_items}")
-                
-                # Mark validation as in progress
-                validation_in_progress = True
-
-                nik = item.get('nik', '')
-                npwp = item.get('npwp', '')
-
-                # Pick the ID by format: a malformed ID is never sent to the website
-                if nik and self.validate_nik(nik):
-                    id_number = nik
-                elif npwp and self.validate_npwp(npwp):
-                    id_number = npwp
-                else:
-                    id_number = ""
-
-                # Check if already valid and skip if requested
-                if item.get('status') == 'Valid':
-                    log.info(f"SEQUENTIAL PROCESSING: Entry {idx + 1}/{total_items} - Already Valid, skipping")
-                    item['validation_result'] = 'Skipped - Already Valid'
-                    valid_count += 1
-                    validated_count += 1
-                    validation_in_progress = False
-                    
-                    # Update progress
-                    self.update_progress(f"Skip Valid {idx + 1}/{total_items}: {id_number}",
-                                       10 + int((idx / total_items) * 80))
-                    continue
-
-                if not id_number:
-                    if nik or npwp:
-                        log.warning(f"SEQUENTIAL PROCESSING: Entry {idx + 1}/{total_items} - Format NIK/NPWP tidak valid, dilewati")
-                        item['validation_result'] = 'Invalid'
-                        item['status'] = 'Invalid'
-                        item['nama'] = ''
-                        invalid_count += 1
-                        validated_count += 1
-                    else:
-                        log.warning(f"SEQUENTIAL PROCESSING: Entry {idx + 1}/{total_items} - No NIK or NPWP found, skipping")
-                        item['validation_result'] = 'Skipped - No ID'
-                    validation_in_progress = False
-                    continue
-
-                self.update_progress(f"Validasi {idx + 1}/{total_items}: {id_number}",
-                                   10 + int((idx / total_items) * 80))
-
-                # Validate the ID
-                status, new_name = self.validate_id_on_website(id_number, previous_name)
-                validation_in_progress = False
-
-                if status == "Stopped":
-                    # Leave the entry untouched so it is validated on the next run
-                    log.warning(f"SEQUENTIAL PROCESSING: Stop requested during entry {idx + 1}/{total_items} - entry left unchanged")
-                    stopped = True
-                    break
-
-                # Process validation result
-                if status == "Valid":
-                    item['validation_result'] = 'Valid'
-                    item['status'] = 'Valid'
-                    item['nama'] = new_name
-                    valid_count += 1
-                    previous_name = new_name
-                    consecutive_errors = 0
-                elif status == "Invalid":
-                    # CoreTax explicitly reported the ID as not registered
-                    item['validation_result'] = 'Invalid'
-                    item['status'] = 'Invalid'
-                    item['nama'] = ''
-                    invalid_count += 1
-                    consecutive_errors = 0
-                else:
-                    # Website/session problem, not a verdict on the ID: keep the
-                    # existing name; the entry is re-validated on the next run
-                    item['validation_result'] = 'Error'
-                    item['status'] = 'Error'
-                    error_count += 1
-                    consecutive_errors += 1
-
-                validated_count += 1
-
-                if consecutive_errors >= self.MAX_CONSECUTIVE_ERRORS:
-                    log.error(f"SEQUENTIAL PROCESSING: {consecutive_errors} consecutive errors - aborting (session expired?)")
-                    self.update_progress(
-                        f"Dihentikan: {self.MAX_CONSECUTIVE_ERRORS} error berturut-turut, cek sesi login", 100
-                    )
-                    return False
-
-                if idx < total_items - 1:
-                    # Use configurable inter-validation delay for stability (Requirement 2.3);
-                    # fields are cleared by validate_id_on_website() before each input
-                    inter_delay = self.timing_config.get_inter_validation_delay()
-                    log.debug(f"execute: Using inter_validation_delay: {inter_delay:.2f}s")
-                    self._sleep_unless_stopped(inter_delay)
-
-            if stopped:
-                self.update_progress("Proses dihentikan oleh user", 100)
+            if pending and not self._validate_via_form(pending):
                 return False
 
-            # Log completion of all sequential processing
-            log.info("=" * 80)
-            log.info(f"SEQUENTIAL PROCESSING: All {total_items} entries completed")
-            log.info(f"Final results: {valid_count} valid, {invalid_count} invalid, {error_count} error out of {validated_count} total")
-            log.info("No concurrent validations occurred - all processing was sequential")
-            log.info("=" * 80)
-
-            log.info(f"Validation complete: {valid_count} valid, {invalid_count} invalid, {error_count} error out of {validated_count} total")
+            counts = self._counts
+            log.info(f"Validation complete: {counts['valid']} valid, {counts['invalid']} invalid, "
+                     f"{counts['error']} error out of {counts['validated']} total")
             self.update_progress(
-                f"Selesai: {valid_count} valid, {invalid_count} invalid, {error_count} error dari {validated_count} data",
+                f"Selesai: {counts['valid']} valid, {counts['invalid']} invalid, "
+                f"{counts['error']} error dari {counts['validated']} data",
                 100
             )
-
             return True
 
         except Exception as e:
             log.error(f"Error in CekNikNpwpAction: {e}")
-            log.error(f"SEQUENTIAL PROCESSING: Error occurred during validation sequence")
             self.update_progress(f"Error: {str(e)}", 100)
             return False
+
+    def _prepare_rows(self) -> list:
+        """
+        Settle the rows that need no website check and return the rest.
+
+        Rows already "Valid" are skipped (counted valid), a malformed ID is
+        "Invalid", rows without any ID are skipped. The ID of each remaining row
+        is its NIK when well-formed, else its NPWP.
+
+        Returns:
+            list of (row, id_number) pairs still to be checked, in row order
+        """
+        pending = []
+        total_items = len(self.nik_npwp_data)
+        for idx, item in enumerate(self.nik_npwp_data):
+            nik = item.get('nik', '')
+            npwp = item.get('npwp', '')
+
+            # Pick the ID by format: a malformed ID is never sent to the website
+            if nik and self.validate_nik(nik):
+                id_number = nik
+            elif npwp and self.validate_npwp(npwp):
+                id_number = npwp
+            else:
+                id_number = ""
+
+            if item.get('status') == 'Valid':
+                log.info(f"Entry {idx + 1}/{total_items} - Already Valid, skipping")
+                item['validation_result'] = 'Skipped - Already Valid'
+                self._counts["valid"] += 1
+                self._counts["validated"] += 1
+                continue
+
+            if not id_number:
+                if nik or npwp:
+                    log.warning(f"Entry {idx + 1}/{total_items} - Format NIK/NPWP tidak valid, dilewati")
+                    item['validation_result'] = 'Invalid'
+                    item['status'] = 'Invalid'
+                    item['nama'] = ''
+                    self._counts["invalid"] += 1
+                    self._counts["validated"] += 1
+                else:
+                    log.warning(f"Entry {idx + 1}/{total_items} - No NIK or NPWP found, skipping")
+                    item['validation_result'] = 'Skipped - No ID'
+                continue
+
+            pending.append((item, id_number))
+        return pending
+
+    def _validate_via_api(self, api: TaxpayerApi, pending: list) -> tuple:
+        """
+        Check the pending IDs BATCH_SIZE at a time through getTaxpayerDetail.
+
+        A failed batch is asked once more after a page refresh (fresh headers).
+        Only counts are logged, never names.
+
+        Returns:
+            ("done", []) when every pending row was decided,
+            ("stopped", []) when the user pressed Stop (undecided rows untouched),
+            ("fallback", leftover) with the pairs the API did not decide.
+        """
+        if not api.wait_for_auth():
+            log.warning("API CoreTax: header permintaan belum tertangkap")
+            return ("fallback", pending)
+
+        ids = list(dict.fromkeys(id_number for _, id_number in pending))
+        chunks = [ids[i:i + BATCH_SIZE] for i in range(0, len(ids), BATCH_SIZE)]
+        done = 0
+
+        for index, chunk in enumerate(chunks):
+            if index > 0 and self._sleep_unless_stopped(BATCH_DELAY):
+                return ("stopped", [])
+            if self.is_stop_requested():
+                return ("stopped", [])
+
+            result = api.lookup(chunk)
+            if api.failed(result):
+                log.warning(f"API CoreTax: permintaan gagal ({result.get('status')} {result.get('error')}), dicoba ulang")
+                self.driver.refresh()
+                if api.wait_for_auth():
+                    result = api.lookup(chunk)
+            if api.failed(result):
+                log.warning(f"API CoreTax: permintaan tetap gagal ({result.get('status')} {result.get('error')})")
+                rest = set(id_number for later in chunks[index:] for id_number in later)
+                return ("fallback", [pair for pair in pending if pair[1] in rest])
+
+            found = {entry["id"]: entry for entry in result.get("found") or []}
+            in_chunk = set(chunk)
+            for item, id_number in pending:
+                if id_number not in in_chunk:
+                    continue
+                entry = found.get(id_number)
+                if entry:
+                    item['validation_result'] = 'Valid'
+                    item['status'] = 'Valid'
+                    item['nama'] = entry.get("name") or ""
+                    item['status_wp'] = entry.get("status_wp") or ""
+                    self._counts["valid"] += 1
+                else:
+                    item['validation_result'] = 'Invalid'
+                    item['status'] = 'Invalid'
+                    item['nama'] = ''
+                    item['status_wp'] = ''
+                    self._counts["invalid"] += 1
+                self._counts["validated"] += 1
+
+            done += len(chunk)
+            log.info(f"API CoreTax: {len(found)} dari {len(chunk)} nomor terdaftar ({done}/{len(ids)})")
+            self.update_progress(f"Validasi API {done}/{len(ids)} nomor", 10 + int(done / len(ids) * 80))
+
+        return ("done", [])
+
+    def _validate_via_form(self, pending: list) -> bool:
+        """
+        Validate (row, id_number) pairs one at a time through the e-Bupot form.
+
+        Each result is stored on its row: "Valid" (with name), "Invalid" (CoreTax
+        "not found" popup) or "Error" (website/session problem; the existing name
+        is kept and the row is retried on the next run).
+
+        Returns:
+            False when the user pressed Stop (the current row is left untouched)
+            or after MAX_CONSECUTIVE_ERRORS consecutive errors; True otherwise.
+        """
+        total = len(pending)
+        previous_name = None
+        consecutive_errors = 0
+
+        for idx, (item, id_number) in enumerate(pending):
+            if self.is_stop_requested():
+                log.warning(f"Form e-Bupot: stop requested at entry {idx + 1}/{total}")
+                self.update_progress("Proses dihentikan oleh user", 100)
+                return False
+
+            log.info("-" * 80)
+            log.info(f"Form e-Bupot: entry {idx + 1}/{total}")
+            self.update_progress(f"Validasi {idx + 1}/{total}: {id_number}",
+                                 10 + int((idx / total) * 80))
+
+            status, new_name = self.validate_id_on_website(id_number, previous_name)
+
+            if status == "Stopped":
+                # Leave the entry untouched so it is validated on the next run
+                log.warning(f"Form e-Bupot: stop requested during entry {idx + 1}/{total} - entry left unchanged")
+                self.update_progress("Proses dihentikan oleh user", 100)
+                return False
+
+            if status == "Valid":
+                item['validation_result'] = 'Valid'
+                item['status'] = 'Valid'
+                item['nama'] = new_name
+                self._counts["valid"] += 1
+                previous_name = new_name
+                consecutive_errors = 0
+            elif status == "Invalid":
+                # CoreTax explicitly reported the ID as not registered
+                item['validation_result'] = 'Invalid'
+                item['status'] = 'Invalid'
+                item['nama'] = ''
+                self._counts["invalid"] += 1
+                consecutive_errors = 0
+            else:
+                # Website/session problem, not a verdict on the ID: keep the
+                # existing name; the entry is re-validated on the next run
+                item['validation_result'] = 'Error'
+                item['status'] = 'Error'
+                self._counts["error"] += 1
+                consecutive_errors += 1
+
+            self._counts["validated"] += 1
+
+            if consecutive_errors >= self.MAX_CONSECUTIVE_ERRORS:
+                log.error(f"Form e-Bupot: {consecutive_errors} consecutive errors - aborting (session expired?)")
+                self.update_progress(
+                    f"Dihentikan: {self.MAX_CONSECUTIVE_ERRORS} error berturut-turut, cek sesi login", 100
+                )
+                return False
+
+            if idx < total - 1:
+                # Configurable inter-validation delay for stability; fields are
+                # cleared by validate_id_on_website() before each input
+                inter_delay = self.timing_config.get_inter_validation_delay()
+                log.debug(f"Form e-Bupot: inter_validation_delay {inter_delay:.2f}s")
+                self._sleep_unless_stopped(inter_delay)
+
+        return True
 
     def _clear_all_fields(self) -> bool:
         """

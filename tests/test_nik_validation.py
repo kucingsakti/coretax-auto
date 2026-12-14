@@ -51,7 +51,7 @@ def _no_sleep(monkeypatch):
 
 
 def action_for(rows, driver=None):
-    action = CekNikNpwpAction(None, driver or MagicMock(), rows)
+    action = CekNikNpwpAction(None, driver or MagicMock(), rows, use_api=False)
     action.progress_messages = []
     action.set_progress_callback(lambda msg, pct: action.progress_messages.append(msg))
     return action
