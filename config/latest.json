@@ -1,7 +1,7 @@
 {
-  "version": "1.0.18",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.18.zip",
-  "release_date": "2026-12-14T04:27:27.225085+00:00",
-  "notes": "v1.0.18: CoreTax tidak lagi logout otomatis setelah 15 menit diam selama browser aplikasi terbuka (penjaga sesi mengirim aktivitas tiap 60 detik; bisa dimatikan dengan coretax.keep_session_alive: false di settings.yaml).",
-  "sha256": "c624f78a5aafebffaffdcac6d95651859b6d2b3e8c2aa0a4b26e82c19e57c232"
+  "version": "1.0.19",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.19.zip",
+  "release_date": "2026-12-14T07:49:54.469275+00:00",
+  "notes": "v1.0.19: memperbaiki 'Gagal membuka halaman Dashboard' setelah login (menu Home CoreTax berubah); aplikasi kini langsung membuka dashboard e-Faktur tanpa perlu klik menu e-Faktur manual.",
+  "sha256": "e3bf752fae480f8891be031dc81f1c04d222c6f19b67c65879d3fe09c1e1298a"
 }
