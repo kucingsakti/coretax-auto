@@ -566,7 +566,7 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         self.tree = ttk.Treeview(
             tree_container,
-            columns=("No", "NIK", "NPWP", "Nama", "Status"),
+            columns=("No", "NIK", "NPWP", "Nama", "Status WP", "Status"),
             show="headings",
             height=10,
         )
@@ -575,6 +575,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             ("NIK", 150, "center"),
             ("NPWP", 150, "center"),
             ("Nama", 250, "w"),
+            ("Status WP", 100, "center"),
             ("Status", 100, "center"),
         ):
             self.tree.heading(column, text=column)
@@ -1717,6 +1718,9 @@ class CoreTaxAutoGUI(ctk.CTk):
                     nama_col = next(
                         (c for c in df.columns if str(c).upper() == "NAMA"), None
                     )
+                    status_wp_col = next(
+                        (c for c in df.columns if str(c).upper() == "STATUS WP"), None
+                    )
 
                     for idx, row in df.iterrows():
                         try:
@@ -1755,6 +1759,12 @@ class CoreTaxAutoGUI(ctk.CTk):
                                     # Preserve VALID status and nama from Excel
                                     entry["status"] = "Valid"
                                     entry["nama"] = existing_nama
+                                    if status_wp_col is not None and pd.notna(
+                                        row.get(status_wp_col)
+                                    ):
+                                        entry["status_wp"] = str(
+                                            row.get(status_wp_col, "")
+                                        ).strip()
                                     already_valid_count += 1
                                 elif entry["status"] == "Invalid":
                                     invalid_count += 1
@@ -1868,10 +1878,11 @@ class CoreTaxAutoGUI(ctk.CTk):
             npwp = data.get("npwp", "")
             npwp_formatted = CekNikNpwpAction.format_npwp(npwp)
             nama = data.get("nama", "")
+            status_wp = data.get("status_wp", "")
             status = data.get("status", "Unknown")
 
             tags = (status,) if status in ("Invalid", "Error") else ()
-            self.tree.insert("", "end", values=(idx, nik, npwp_formatted, nama, status), tags=tags)
+            self.tree.insert("", "end", values=(idx, nik, npwp_formatted, nama, status_wp, status), tags=tags)
 
         # Auto-scroll to bottom if new data added
         if self.nik_npwp_data:
@@ -1931,6 +1942,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                     "npwp_formatted",
                     "npwp_valid",
                     "nama",
+                    "status_wp",
                     "status",
                 ]
             ]
@@ -1941,6 +1953,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 "NPWP (Formatted)",
                 "NPWP Valid",
                 "Nama",
+                "Status WP",
                 "Status",
             ]
 
