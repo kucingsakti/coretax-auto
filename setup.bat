@@ -8,7 +8,7 @@ echo Checking Python installation...
 python --version >nul 2>&1
 if %errorlevel% neq 0 (
     echo ❌ Python not found!
-    echo Please install Python 3.8+ from https://python.org
+    echo Please install Python 3.11 or 3.12 from https://python.org
     echo Make sure to check "Add Python to PATH" during installation
     pause
     exit /b 1

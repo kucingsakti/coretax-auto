@@ -8,7 +8,7 @@ echo 1. Checking Python...
 python --version >nul 2>&1
 if %errorlevel% neq 0 (
     echo ❌ Python not found
-    echo Please install Python 3.8+ from https://python.org
+    echo Please install Python 3.11 or 3.12 from https://python.org
 ) else (
     python --version
     echo ✓ Python found
@@ -54,7 +54,7 @@ echo System Check Complete
 echo ====================================
 echo.
 echo If all checks passed, you can run:
-echo 1. setup_distribution.bat (first time)
-echo 2. run_distribution.bat (to start app)
+echo 1. setup.bat (first time)
+echo 2. run.bat (to start app)
 echo.
 pause

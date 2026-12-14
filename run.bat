@@ -7,7 +7,7 @@ echo.
 echo Checking virtual environment...
 if not exist "venv\Scripts\activate.bat" (
     echo ❌ Virtual environment not found!
-    echo Please run setup_distribution.bat first
+    echo Please run setup.bat first
     pause
     exit /b 1
 )
@@ -23,7 +23,7 @@ echo Checking Python and dependencies...
 python --version
 if %errorlevel% neq 0 (
     echo ❌ Python not working in virtual environment
-    echo Please run setup_distribution.bat again
+    echo Please run setup.bat again
     pause
     exit /b 1
 )
