@@ -68,6 +68,9 @@ validation:
   # Polling frequency for field change detection (fixed value)
   poll_frequency: 0.3  # seconds
 
+  # Cek NIK/NPWP lewat API CoreTax (100 nomor sekaligus); false = cara lama (ketik di form e-Bupot)
+  use_api: true
+
 # CoreTax session
 coretax:
   # CoreTax logs out after ~15 minutes without mouse/keyboard activity on its

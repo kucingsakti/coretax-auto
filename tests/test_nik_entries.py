@@ -37,9 +37,27 @@ def test_entry_uses_cleaned_digits():
 
 def test_export_without_nama_key():
     df = CekNikNpwpAction.to_export_frame([{"nik": "1", "npwp": "", "status": "Pending"}])
-    assert list(df.columns) == ["nik", "npwp", "nama", "status"]
+    assert list(df.columns) == ["nik", "npwp", "nama", "status_wp", "status"]
     assert df.loc[0, "nama"] == ""
 
 
 def test_export_empty_rows_has_columns():
-    assert list(CekNikNpwpAction.to_export_frame([]).columns) == ["nik", "npwp", "nama", "status"]
+    assert list(CekNikNpwpAction.to_export_frame([]).columns) == ["nik", "npwp", "nama", "status_wp", "status"]
+
+
+def test_entry_has_empty_status_wp():
+    assert CekNikNpwpAction.build_entry(NIK, "")["status_wp"] == ""
+
+
+def test_export_has_status_wp_column():
+    df = CekNikNpwpAction.to_export_frame([{"nik": NIK, "status": "Valid", "status_wp": "ACTIVE"}])
+    assert list(df.columns) == ["nik", "npwp", "nama", "status_wp", "status"]
+    assert df.iloc[0]["status_wp"] == "ACTIVE" and df.iloc[0]["npwp"] == ""
+
+
+def test_use_api_defaults_true():
+    # same pattern as test_keep_session_alive_defaults_to_true
+    from src.core.config import Config
+    c = Config()
+    c._load_defaults()
+    assert c.get("validation.use_api") is True

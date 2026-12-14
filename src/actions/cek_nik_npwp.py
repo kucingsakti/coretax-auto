@@ -1209,11 +1209,11 @@ class CekNikNpwpAction(BaseAction):
         nik_ok = not nik or CekNikNpwpAction.validate_nik(nik)
         npwp_ok = not npwp or CekNikNpwpAction.validate_npwp(npwp)
         status = "Pending" if (nik_ok and npwp_ok) else "Invalid"
-        return {"nik": nik, "npwp": npwp, "status": status, "nama": ""}
+        return {"nik": nik, "npwp": npwp, "status": status, "nama": "", "status_wp": ""}
 
     @staticmethod
     def to_export_frame(rows: list) -> "pd.DataFrame":
-        """DataFrame with fixed columns nik, npwp, nama, status (missing -> "")."""
+        """DataFrame with fixed columns nik, npwp, nama, status_wp, status (missing -> "")."""
         return pd.DataFrame(rows).reindex(
-            columns=["nik", "npwp", "nama", "status"], fill_value=""
+            columns=["nik", "npwp", "nama", "status_wp", "status"], fill_value=""
         )

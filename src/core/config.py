@@ -170,6 +170,7 @@ class Config:
                 "popup_check_timeout": 3.0,
                 "popup_check_timeout": 3.0,
                 "poll_frequency": 0.3,
+                "use_api": True,
             },
             "coretax": {
                 "accounts": [
