@@ -259,3 +259,128 @@ def test_capture_script_keeps_registration_auth_only(tmp_path):
     ]
     stored = run_node(tmp_path, {"mode": "capture", "sends": sends})["stored"]
     assert stored == {"Authorization": "Bearer REG", "X-DGT-CODE": "x"}
+
+
+# --- full names through search/nik -------------------------------------------
+
+from src.actions.taxpayer_api import NAME_CHUNK, NAME_SCRIPT, is_masked
+
+
+def test_is_masked():
+    assert is_masked("BU** SA*****") and is_masked("*")
+    assert not is_masked("BUDI SANTOSO") and not is_masked("") and not is_masked(None)
+
+
+def test_name_chunk_keeps_stop_responsive():
+    assert NAME_CHUNK == 25
+
+
+def test_full_names_passes_ids_and_returns_answer():
+    d = MagicMock()
+    answer = [{"id": ID_A, "name": "BUDI SANTOSO", "error": None}]
+    d.execute_async_script.return_value = answer
+    assert TaxpayerApi(d).full_names([ID_A]) == answer
+    d.execute_async_script.assert_called_once_with(NAME_SCRIPT, [ID_A])
+
+
+def test_full_names_exception_fails_every_id():
+    from selenium.common.exceptions import TimeoutException
+    d = MagicMock()
+    d.execute_async_script.side_effect = TimeoutException("script timeout")
+    assert TaxpayerApi(d).full_names([ID_A, ID_B]) == [
+        {"id": ID_A, "name": "", "error": "TimeoutException"},
+        {"id": ID_B, "name": "", "error": "TimeoutException"},
+    ]
+
+
+def test_full_names_bad_answer_fails_every_id():
+    d = MagicMock()
+    for bad in (None, [], [{"id": ID_A, "name": "X", "error": None}]):
+        d.execute_async_script.return_value = bad
+        result = TaxpayerApi(d).full_names([ID_A, ID_B])
+        assert [r["id"] for r in result] == [ID_A, ID_B] and all(r["error"] for r in result), bad
+
+
+NAME_HARNESS = """
+const script = %s;
+const cfg = %s;
+const requests = [];
+let active = 0, maxActive = 0;
+class FakeXHR {
+  open(m, u) { this._r = {method: m, url: u, headers: {}}; }
+  setRequestHeader(k, v) { this._r.headers[k] = v; }
+  send(body) {
+    this._r.body = JSON.parse(body); this._r.replay = !!this.__coretaxRegReplay; requests.push(this._r);
+    active++; maxActive = Math.max(maxActive, active);
+    const resp = cfg.responses[this._r.body.nik] || {status: 200, body: {IsSuccessful: true, Payload: null}};
+    this.status = resp.status;
+    this.responseText = typeof resp.body === 'string' ? resp.body : JSON.stringify(resp.body);
+    setImmediate(() => { active--; this.onloadend(); });
+  }
+}
+global.XMLHttpRequest = FakeXHR;
+global.window = {};
+global.location = {origin: 'https://coretaxdjp.pajak.go.id'};
+if (cfg.auth) window.__coretaxRegAuth = cfg.auth;
+new Function(script).apply(null, [cfg.ids, (result) => console.log(JSON.stringify({result, requests, maxActive}))]);
+"""
+
+
+def run_names(tmp_path, ids, responses, auth=AUTH):
+    harness = tmp_path / "names.js"
+    cfg = {"ids": ids, "responses": responses, "auth": auth}
+    harness.write_text(NAME_HARNESS % (json.dumps(NAME_SCRIPT), json.dumps(cfg)))
+    out = subprocess.run(["node", str(harness)], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def nik_body(first_name, **extra):
+    payload = {"FirstName": first_name, "IdNumber": "x", "MotherName": "IBU RAHASIA",
+               "PhoneNumber": "0812", "Email": "a@example.com"}
+    payload.update(extra)
+    return {"status": 200, "body": {"IsSuccessful": True, "Payload": payload}}
+
+
+@needs_node
+def test_name_script_returns_only_id_name_error_in_order(tmp_path):
+    out = run_names(tmp_path, [ID_A, ID_B], {ID_A: nik_body("  BUDI SANTOSO  "), ID_B: nik_body("SITI")})
+    assert out["result"] == [
+        {"id": ID_A, "name": "BUDI SANTOSO", "error": None},
+        {"id": ID_B, "name": "SITI", "error": None},
+    ]
+    dumped = json.dumps(out["result"])
+    assert "RAHASIA" not in dumped and "example.com" not in dumped and "SECRET" not in dumped
+    assert [r["url"] for r in out["requests"]] == ["https://coretaxdjp.pajak.go.id/registrationportal/api/search/nik"] * 2
+    assert [r["body"] for r in out["requests"]] == [{"nik": ID_A}, {"nik": ID_B}]
+    assert all(r["headers"]["Authorization"] == "Bearer SECRET" and r["replay"] for r in out["requests"])
+
+
+@needs_node
+def test_name_script_sends_one_request_at_a_time(tmp_path):
+    ids = ["32012345678901%02d" % i for i in range(6)]
+    out = run_names(tmp_path, ids, {i: nik_body("NAMA") for i in ids})
+    assert out["maxActive"] == 1 and len(out["requests"]) == 6
+
+
+@needs_node
+def test_name_script_failures_are_per_id(tmp_path):
+    ids = ["3201234567890101", "3201234567890102", "3201234567890103", "3201234567890104", "3201234567890105"]
+    responses = {
+        ids[0]: {"status": 401, "body": ""},
+        ids[1]: {"status": 200, "body": {"IsSuccessful": False, "Message": "Gagal", "Payload": None}},
+        ids[2]: {"status": 200, "body": {"IsSuccessful": True, "Payload": None}},
+        ids[3]: {"status": 200, "body": "<html>"},
+        ids[4]: nik_body("ANI"),
+    }
+    result = run_names(tmp_path, ids, responses)["result"]
+    assert [r["error"] is not None for r in result] == [True, True, True, True, False]
+    assert result[0]["error"] == "HTTP 401" and result[4] == {"id": ids[4], "name": "ANI", "error": None}
+    assert all(r["name"] == "" for r in result[:4])
+
+
+@needs_node
+def test_name_script_without_headers_sends_nothing(tmp_path):
+    out = run_names(tmp_path, [ID_A], {}, auth=None)
+    assert out["result"] == [{"id": ID_A, "name": "", "error": "Header belum tertangkap"}]
+    assert out["requests"] == []

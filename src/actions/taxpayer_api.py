@@ -7,6 +7,10 @@ The page keeps the headers of its own registrationportal request and replays the
 the token never leaves the page. Only {id, name, status_wp} of each found taxpayer
 come back to Python: the rest of the answer (contact details, address, family) is
 dropped inside the page.
+
+getTaxpayerDetail masks the names of individuals with "*". Their full name comes
+from search/nik (FirstName, as CoreTax's own pages use it), one ID per request;
+only {id, name, error} come back from that call.
 """
 import time
 from typing import Callable, Optional
@@ -16,6 +20,7 @@ BATCH_DELAY = 0.2  # seconds between requests (10 x 500 back-to-back were answer
 AUTH_TIMEOUT = 15.0  # seconds to wait for the page's own registrationportal request
 AUTH_POLL = 0.5
 SCRIPT_TIMEOUT = 60  # seconds for one lookup request
+NAME_CHUNK = 25  # IDs per search/nik script call (~50 ms each, sent one after another)
 
 # Registered for every new document (CDP), so the requests the e-Bupot page sends
 # while it loads are seen. Replays made by LOOKUP_SCRIPT are never captured.
@@ -90,6 +95,58 @@ LOOKUP_SCRIPT = """
 """
 
 
+# argument: list of IDs. search/nik one ID at a time (parallel requests were not
+# faster when measured). Returns [{id, name, error}] in the order of the IDs.
+NAME_SCRIPT = """
+    var finish = arguments[arguments.length - 1];
+    var ids = arguments[0];
+    var headers = window.__coretaxRegAuth;
+    var results = [];
+    if (!headers) {
+        ids.forEach(function (id) { results.push({id: id, name: '', error: 'Header belum tertangkap'}); });
+        finish(results);
+        return;
+    }
+    var judge = function (id, x) {
+        if (x.status !== 200) {
+            return {id: id, name: '', error: x.status ? 'HTTP ' + x.status : 'Network error'};
+        }
+        var j;
+        try { j = JSON.parse(x.responseText); } catch (e) { return {id: id, name: '', error: 'Jawaban tidak terbaca'}; }
+        if (!j || j.IsSuccessful !== true) { return {id: id, name: '', error: (j && j.Message) || 'Gagal di server'}; }
+        var name = String((j.Payload && j.Payload.FirstName) || '').trim();
+        if (!name) { return {id: id, name: '', error: 'Nama tidak ada'}; }
+        return {id: id, name: name, error: null};
+    };
+    var next = function (i) {
+        if (i >= ids.length) { finish(results); return; }
+        var id = ids[i];
+        try {
+            var x = new XMLHttpRequest();
+            x.__coretaxRegReplay = true;
+            x.open('POST', location.origin + '/registrationportal/api/search/nik');
+            Object.keys(headers).forEach(function (k) { x.setRequestHeader(k, headers[k]); });
+            x.onloadend = function () {
+                var r;
+                try { r = judge(id, x); } catch (e) { r = {id: id, name: '', error: 'Jawaban tidak terbaca'}; }
+                results.push(r);
+                next(i + 1);
+            };
+            x.send(JSON.stringify({nik: id}));
+        } catch (e) {
+            results.push({id: id, name: '', error: 'Permintaan gagal dikirim'});
+            next(i + 1);
+        }
+    };
+    next(0);
+"""
+
+
+def is_masked(name: Optional[str]) -> bool:
+    """True for a name CoreTax censored with "*"."""
+    return "*" in (name or "")
+
+
 class TaxpayerApi:
     """Looks up NIK/NPWP numbers with the session of the open CoreTax page."""
 
@@ -136,6 +193,20 @@ class TaxpayerApi:
             return {"status": 0, "found": [], "error": type(e).__name__}
         if not answer:
             return {"status": 0, "found": [], "error": "Tidak ada jawaban"}
+        return answer
+
+    def full_names(self, ids: list) -> list:
+        """One {"id", "name", "error"} per ID, in order, from search/nik.
+
+        Every ID gets an error when the script fails or answers out of shape.
+        """
+        try:
+            self.driver.set_script_timeout(SCRIPT_TIMEOUT)
+            answer = self.driver.execute_async_script(NAME_SCRIPT, ids)
+        except Exception as e:  # script timeout, page unloaded by a redirect, ...
+            return [{"id": i, "name": "", "error": type(e).__name__} for i in ids]
+        if not isinstance(answer, list) or [a.get("id") for a in answer if isinstance(a, dict)] != list(ids):
+            return [{"id": i, "name": "", "error": "Tidak ada jawaban"} for i in ids]
         return answer
 
     @staticmethod

@@ -3,7 +3,7 @@
 from typing import Callable, Optional
 from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
 from src.actions.base_action import BaseAction
-from src.actions.taxpayer_api import BATCH_DELAY, BATCH_SIZE, TaxpayerApi
+from src.actions.taxpayer_api import BATCH_DELAY, BATCH_SIZE, NAME_CHUNK, TaxpayerApi, is_masked
 from src.models.enums import TaxType
 from src.utils.logger import log
 from src.utils.validation_timing import ValidationTimingConfig
@@ -102,11 +102,14 @@ class CekNikNpwpAction(BaseAction):
         """
         Validate the NIK/NPWP rows through CoreTax.
 
-        1. Rows are prepared first: rows already "Valid" are skipped, a malformed
-           ID is "Invalid" without asking CoreTax, rows without an ID are skipped.
+        1. Rows are prepared first: rows already "Valid" with a full name are
+           skipped, a malformed ID is "Invalid" without asking CoreTax, rows
+           without an ID are skipped.
         2. With use_api, the remaining IDs are checked BATCH_SIZE (500) at a time through
            search/getTaxpayerDetail (see src/actions/taxpayer_api.py): found =
-           "Valid" with name and status_wp, not found = "Invalid".
+           "Valid" with name and status_wp, not found = "Invalid". A name CoreTax
+           masked with "*" (individuals) is replaced by the full name from
+           search/nik; when that fails the row goes to the form below.
         3. IDs the API could not decide (no captured headers, a batch that keeps
            failing) and every ID when the API is off go through the e-Bupot form,
            one at a time, as before.
@@ -156,6 +159,11 @@ class CekNikNpwpAction(BaseAction):
                 if outcome == "fallback":
                     log.warning(f"API CoreTax tidak tersedia, {len(pending)} nomor dicek lewat form e-Bupot")
                     self.update_progress("API CoreTax tidak tersedia, lanjut cara lama (form e-Bupot)", 10)
+                elif pending:
+                    log.warning(f"API CoreTax: nama lengkap tidak tersedia untuk {len(pending)} nomor, dicek lewat form e-Bupot")
+                    self.update_progress(
+                        f"Nama lengkap tidak tersedia untuk {len(pending)} nomor, dicek lewat form e-Bupot", 90
+                    )
 
             if pending and api is None:
                 # The form needs the page settled; the API path already waited for
@@ -184,8 +192,9 @@ class CekNikNpwpAction(BaseAction):
         """
         Settle the rows that need no website check and return the rest.
 
-        Rows already "Valid" are skipped (counted valid), a malformed ID is
-        "Invalid", rows without any ID are skipped. The ID of each remaining row
+        Rows already "Valid" are skipped (counted valid) unless their name is
+        masked with "*" (written by v1.0.20/v1.0.21): those are checked again.
+        A malformed ID is "Invalid", rows without any ID are skipped. The ID of each remaining row
         is its NIK when well-formed, else its NPWP.
 
         Returns:
@@ -205,7 +214,9 @@ class CekNikNpwpAction(BaseAction):
             else:
                 id_number = ""
 
-            if item.get('status') == 'Valid':
+            if item.get('status') == 'Valid' and is_masked(item.get('nama')):
+                log.info(f"Entry {idx + 1}/{total_items} - Valid dengan nama tersensor, dicek ulang")
+            elif item.get('status') == 'Valid':
                 log.info(f"Entry {idx + 1}/{total_items} - Already Valid, skipping")
                 item['validation_result'] = 'Skipped - Already Valid'
                 self._counts["valid"] += 1
@@ -233,10 +244,12 @@ class CekNikNpwpAction(BaseAction):
         Check the pending IDs BATCH_SIZE at a time through getTaxpayerDetail.
 
         A failed batch is asked once more after a page refresh (fresh headers).
+        Masked names are completed through search/nik (_fill_full_names).
         Only counts are logged, never names.
 
         Returns:
-            ("done", []) when every pending row was decided,
+            ("done", leftover) when every batch was answered; leftover holds the
+                pairs whose full name could not be fetched (usually empty),
             ("stopped", []) when the user pressed Stop (undecided rows untouched),
             ("fallback", leftover) with the pairs the API did not decide.
         """
@@ -249,6 +262,7 @@ class CekNikNpwpAction(BaseAction):
         ids = list(dict.fromkeys(id_number for _, id_number in pending))
         chunks = [ids[i:i + BATCH_SIZE] for i in range(0, len(ids), BATCH_SIZE)]
         done = 0
+        name_leftover = []
 
         for index, chunk in enumerate(chunks):
             if index > 0 and self._sleep_unless_stopped(BATCH_DELAY):
@@ -272,14 +286,18 @@ class CekNikNpwpAction(BaseAction):
             if api.failed(result):
                 log.warning(f"API CoreTax: permintaan tetap gagal ({result.get('status')} {result.get('error')})")
                 rest = set(id_number for later in chunks[index:] for id_number in later)
-                return ("fallback", [pair for pair in pending if pair[1] in rest])
+                return ("fallback", [pair for pair in pending if pair[1] in rest] + name_leftover)
 
             found = {entry["id"]: entry for entry in result.get("found") or []}
             in_chunk = set(chunk)
+            masked = {}  # id -> status_wp of found taxpayers whose name is masked
             for item, id_number in pending:
                 if id_number not in in_chunk:
                     continue
                 entry = found.get(id_number)
+                if entry and is_masked(entry.get("name")):
+                    masked[id_number] = entry.get("status_wp") or ""
+                    continue
                 if entry:
                     item['validation_result'] = 'Valid'
                     item['status'] = 'Valid'
@@ -298,7 +316,55 @@ class CekNikNpwpAction(BaseAction):
             log.info(f"API CoreTax: {len(found)} dari {len(chunk)} nomor terdaftar ({done}/{len(ids)})")
             self.update_progress(f"Validasi API {done}/{len(ids)} nomor", 10 + int(done / len(ids) * 80))
 
-        return ("done", [])
+            if masked and not self._fill_full_names(api, pending, masked, name_leftover):
+                return ("stopped", [])
+
+        return ("done", name_leftover)
+
+    def _fill_full_names(self, api: TaxpayerApi, pending: list, masked: dict, leftover: list) -> bool:
+        """
+        Set the full name of found taxpayers whose name CoreTax masked.
+
+        Asks search/nik NAME_CHUNK IDs per call. A row gets "Valid" with the full
+        name; when search/nik fails, has no name or answers masked again, the
+        row keeps its old name, gets status_wp and is appended to `leftover`
+        for the form. A masked name is never written to a row.
+
+        Args:
+            masked: {id: status_wp} of found IDs with a masked name
+
+        Returns:
+            False when the user pressed Stop (rows not yet answered stay untouched).
+        """
+        ids = list(masked)
+        named = failed = 0
+        for start in range(0, len(ids), NAME_CHUNK):
+            if self.is_stop_requested():
+                return False
+            sub = ids[start:start + NAME_CHUNK]
+            answers = {a.get("id"): a for a in api.full_names(sub)}
+            in_sub = set(sub)
+            for item, id_number in pending:
+                if id_number not in in_sub:
+                    continue
+                answer = answers.get(id_number) or {}
+                name = answer.get("name") or ""
+                if answer.get("error") or not name or is_masked(name):
+                    item['status_wp'] = masked[id_number]
+                    leftover.append((item, id_number))
+                    failed += 1
+                    continue
+                item['validation_result'] = 'Valid'
+                item['status'] = 'Valid'
+                item['nama'] = name
+                item['status_wp'] = masked[id_number]
+                self._counts["valid"] += 1
+                self._counts["validated"] += 1
+                named += 1
+            got = start + len(sub)
+            self.update_progress(f"Mengambil nama lengkap {got}/{len(ids)} nomor", 10 + int(got / len(ids) * 80))
+        log.info(f"API CoreTax: {named} nama lengkap dari search/nik, {failed} dicek lewat form e-Bupot")
+        return True
 
     def _validate_via_form(self, pending: list) -> bool:
         """

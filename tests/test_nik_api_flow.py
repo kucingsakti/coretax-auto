@@ -21,7 +21,7 @@ class FakeApi:
 
     instances = []
 
-    def __init__(self, driver, known=None, script=None, capture=True, auth=True, events=None):
+    def __init__(self, driver, known=None, script=None, capture=True, auth=True, events=None, full=None):
         self.driver = driver
         self.known = known or {}
         self.script = list(script or [])
@@ -29,6 +29,8 @@ class FakeApi:
         self.auth = auth
         self.events = events if events is not None else []
         self.calls = []
+        self.full = full or {}  # id -> full name from search/nik; missing id = error
+        self.name_calls = []
         FakeApi.instances.append(self)
 
     failed = staticmethod(TaxpayerApi.failed)
@@ -42,6 +44,10 @@ class FakeApi:
         if callable(self.auth):
             return self.auth()
         return self.auth
+
+    def full_names(self, ids):
+        self.name_calls.append(list(ids))
+        return [{"id": i, "name": self.full.get(i, ""), "error": None if i in self.full else "HTTP 500"} for i in ids]
 
     def lookup(self, ids):
         self.calls.append(list(ids))
@@ -325,3 +331,123 @@ def test_form_path_keeps_fixed_page_wait(monkeypatch):
     sleeps = record_sleeps(monkeypatch)
     assert action_for([pending_row(1)], use_api=False).execute() is True
     assert sleeps == [3]
+
+
+# --- full names of individuals (getTaxpayerDetail masks them) ----------------
+
+MASKED = "BU** SA*****"
+
+
+def test_masked_name_is_replaced_by_full_name(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "INACTIVE")}, full={nik(1): "BUDI SANTOSO"})
+    form = record_form(monkeypatch)
+    rows = [pending_row(1)]
+    action = action_for(rows)
+    assert action.execute() is True
+    assert (rows[0]["status"], rows[0]["nama"], rows[0]["status_wp"]) == ("Valid", "BUDI SANTOSO", "INACTIVE")
+    assert FakeApi.instances[0].name_calls == [[nik(1)]] and form == []
+    assert action.progress_messages[-1] == "Selesai: 1 valid, 0 invalid, 0 error dari 1 data"
+
+
+def test_unmasked_names_never_call_search_nik(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): ("PT CONTOH", "ACTIVE")})
+    record_form(monkeypatch)
+    rows = [pending_row(1), pending_row(2)]
+    assert action_for(rows).execute() is True
+    assert FakeApi.instances[0].name_calls == []
+    assert rows[0]["nama"] == "PT CONTOH" and rows[1]["status"] == "Invalid"
+
+
+def test_names_are_asked_25_at_a_time(monkeypatch):
+    known = {nik(i): (MASKED, "ACTIVE") for i in range(60)}
+    use_fake_api(monkeypatch, known=known, full={nik(i): "NAMA %d" % i for i in range(60)})
+    record_form(monkeypatch)
+    rows = [pending_row(i) for i in range(60)]
+    assert action_for(rows).execute() is True
+    assert [len(c) for c in FakeApi.instances[0].name_calls] == [25, 25, 10]
+    assert [r["nama"] for r in rows] == ["NAMA %d" % i for i in range(60)]
+
+
+def test_failed_full_name_goes_to_form_never_masked(monkeypatch):
+    known = {nik(1): (MASKED, "ACTIVE"), nik(2): (MASKED, "INACTIVE")}
+    use_fake_api(monkeypatch, known=known, full={nik(1): "BUDI SANTOSO"})
+    form = record_form(monkeypatch)
+    rows = [pending_row(1), pending_row(2, nama="LAMA")]
+    action = action_for(rows)
+    assert action.execute() is True
+    assert rows[0]["nama"] == "BUDI SANTOSO"
+    assert [id_number for _, id_number in form] == [nik(2)]
+    assert rows[1]["nama"] == "LAMA" and rows[1]["status"] == "Pending" and rows[1]["status_wp"] == "INACTIVE"
+    assert "Nama lengkap tidak tersedia untuk 1 nomor, dicek lewat form e-Bupot" in action.progress_messages
+    assert not any("*" in (r.get("nama") or "") for r in rows)
+
+
+def test_masked_answer_from_search_nik_goes_to_form(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE")}, full={nik(1): "BU** SANTOSO"})
+    form = record_form(monkeypatch)
+    rows = [pending_row(1)]
+    assert action_for(rows).execute() is True
+    assert [id_number for _, id_number in form] == [nik(1)] and rows[0]["nama"] == ""
+
+
+def test_duplicate_masked_id_asked_once_fills_both(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE")}, full={nik(1): "BUDI SANTOSO"})
+    record_form(monkeypatch)
+    rows = [pending_row(1), pending_row(1)]
+    assert action_for(rows).execute() is True
+    assert FakeApi.instances[0].name_calls == [[nik(1)]]
+    assert [r["nama"] for r in rows] == ["BUDI SANTOSO", "BUDI SANTOSO"]
+
+
+def test_valid_row_with_masked_name_is_checked_again(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE")}, full={nik(1): "BUDI SANTOSO"})
+    record_form(monkeypatch)
+    rows = [pending_row(1, status="Valid", nama=MASKED, status_wp="ACTIVE"),
+            pending_row(2, status="Valid", nama="SUDAH LENGKAP", status_wp="ACTIVE")]
+    action = action_for(rows)
+    assert action.execute() is True
+    assert FakeApi.instances[0].calls == [[nik(1)]]
+    assert rows[0]["nama"] == "BUDI SANTOSO" and rows[1]["nama"] == "SUDAH LENGKAP"
+    assert action.progress_messages[-1] == "Selesai: 2 valid, 0 invalid, 0 error dari 2 data"
+
+
+def test_valid_row_with_masked_name_goes_to_form_when_api_off(monkeypatch):
+    form = record_form(monkeypatch)
+    rows = [pending_row(1, status="Valid", nama=MASKED)]
+    assert action_for(rows, use_api=False).execute() is True
+    assert [id_number for _, id_number in form] == [nik(1)]
+
+
+def test_stop_while_fetching_names_leaves_rows_untouched(monkeypatch):
+    known = {nik(i): (MASKED, "ACTIVE") for i in range(60)}
+    use_fake_api(monkeypatch, known=known, full={nik(i): "NAMA %d" % i for i in range(60)})
+    form = record_form(monkeypatch)
+    rows = [pending_row(i) for i in range(60)]
+    action = action_for(rows)
+    original = FakeApi.full_names
+
+    def names_then_stop(self, ids):
+        answer = original(self, ids)
+        action.set_stop_flag(True)
+        return answer
+
+    monkeypatch.setattr(FakeApi, "full_names", names_then_stop)
+    assert action.execute() is False
+    assert len(FakeApi.instances[0].name_calls) == 1
+    assert [r["nama"] for r in rows[:25]] == ["NAMA %d" % i for i in range(25)]
+    assert all(r["status"] == "Pending" and r["nama"] == "" for r in rows[25:]) and form == []
+    assert action.progress_messages[-1] == "Proses dihentikan oleh user"
+
+
+def test_full_names_never_logged(monkeypatch):
+    from src.utils.logger import log
+
+    lines = []
+    sink = log.add(lambda message: lines.append(str(message)), level="DEBUG")
+    try:
+        use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE")}, full={nik(1): "BUDI SANTOSO"})
+        record_form(monkeypatch)
+        assert action_for([pending_row(1)]).execute() is True
+    finally:
+        log.remove(sink)
+    assert lines and not any("BUDI SANTOSO" in line or MASKED in line for line in lines)
