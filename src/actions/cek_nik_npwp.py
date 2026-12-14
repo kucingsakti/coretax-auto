@@ -97,6 +97,19 @@ class CekNikNpwpAction(BaseAction):
         # Initialize timing configuration for validation operations
         self.timing_config = ValidationTimingConfig(config)
         self._counts = {"valid": 0, "invalid": 0, "error": 0, "validated": 0}
+        self._pct = 0  # last reported percentage; progress never goes back
+        self._api_units = 0  # IDs the API path works on
+        self._api_done = 0.0  # of those, done (a masked name counts half until its full name is in)
+
+    def _progress(self, message: str, percentage: int) -> None:
+        """update_progress that never reports a lower percentage than before."""
+        self._pct = max(int(percentage), self._pct)
+        self.update_progress(message, self._pct)
+
+    def _api_progress(self, message: str) -> None:
+        """Progress of the API path: 10% to 90% as its IDs are done."""
+        share = self._api_done / self._api_units if self._api_units else 0
+        self._progress(message, 10 + int(80 * share))
 
     def execute(self) -> bool:
         """
@@ -118,11 +131,12 @@ class CekNikNpwpAction(BaseAction):
         after MAX_CONSECUTIVE_ERRORS consecutive form errors, or on an error.
         """
         try:
-            self.update_progress("Memulai validasi NIK NPWP...", 5)
+            self._pct = 0
+            self._progress("Memulai validasi NIK NPWP...", 5)
 
             if not self.nik_npwp_data:
                 log.warning("No NIK NPWP data to process")
-                self.update_progress("Tidak ada data untuk diproses", 100)
+                self._progress("Tidak ada data untuk diproses", 100)
                 return False
 
             self._counts = {"valid": 0, "invalid": 0, "error": 0, "validated": 0}
@@ -140,29 +154,29 @@ class CekNikNpwpAction(BaseAction):
 
             # Navigate to CoreTax URL
             url = "https://coretaxdjp.pajak.go.id/withholding-slips-portal/id-ID/ebupotbpu/create"
-            self.update_progress(f"Membuka URL: {url}", 10)
+            self._progress(f"Membuka URL: {url}", 10)
 
             try:
                 self.driver.get(url)
                 log.info(f"Navigated to {url}")
             except Exception as e:
                 log.error(f"Failed to navigate to URL: {e}")
-                self.update_progress(f"Error: Gagal membuka URL - {str(e)}", 100)
+                self._progress(f"Error: Gagal membuka URL - {str(e)}", 100)
                 return False
 
             if api is not None and pending:
                 outcome, pending = self._validate_via_api(api, pending)
                 if outcome == "stopped":
                     log.warning("API CoreTax: dihentikan oleh user")
-                    self.update_progress("Proses dihentikan oleh user", 100)
+                    self._progress("Proses dihentikan oleh user", 100)
                     return False
                 if outcome == "fallback":
                     log.warning(f"API CoreTax tidak tersedia, {len(pending)} nomor dicek lewat form e-Bupot")
-                    self.update_progress("API CoreTax tidak tersedia, lanjut cara lama (form e-Bupot)", 10)
+                    self._progress("API CoreTax tidak tersedia, lanjut cara lama (form e-Bupot)", self._pct)
                 elif pending:
                     log.warning(f"API CoreTax: nama lengkap tidak tersedia untuk {len(pending)} nomor, dicek lewat form e-Bupot")
-                    self.update_progress(
-                        f"Nama lengkap tidak tersedia untuk {len(pending)} nomor, dicek lewat form e-Bupot", 90
+                    self._progress(
+                        f"Nama lengkap tidak tersedia untuk {len(pending)} nomor, dicek lewat form e-Bupot", self._pct
                     )
 
             if pending and api is None:
@@ -176,7 +190,7 @@ class CekNikNpwpAction(BaseAction):
             counts = self._counts
             log.info(f"Validation complete: {counts['valid']} valid, {counts['invalid']} invalid, "
                      f"{counts['error']} error out of {counts['validated']} total")
-            self.update_progress(
+            self._progress(
                 f"Selesai: {counts['valid']} valid, {counts['invalid']} invalid, "
                 f"{counts['error']} error dari {counts['validated']} data",
                 100
@@ -185,7 +199,7 @@ class CekNikNpwpAction(BaseAction):
 
         except Exception as e:
             log.error(f"Error in CekNikNpwpAction: {e}")
-            self.update_progress(f"Error: {str(e)}", 100)
+            self._progress(f"Error: {str(e)}", 100)
             return False
 
     def _prepare_rows(self) -> list:
@@ -261,6 +275,7 @@ class CekNikNpwpAction(BaseAction):
 
         ids = list(dict.fromkeys(id_number for _, id_number in pending))
         chunks = [ids[i:i + BATCH_SIZE] for i in range(0, len(ids), BATCH_SIZE)]
+        self._api_units, self._api_done = len(ids), 0.0
         done = 0
         name_leftover = []
 
@@ -314,7 +329,8 @@ class CekNikNpwpAction(BaseAction):
 
             done += len(chunk)
             log.info(f"API CoreTax: {len(found)} dari {len(chunk)} nomor terdaftar ({done}/{len(ids)})")
-            self.update_progress(f"Validasi API {done}/{len(ids)} nomor", 10 + int(done / len(ids) * 80))
+            self._api_done += len(chunk) - len(masked) / 2
+            self._api_progress(f"Validasi API {done}/{len(ids)} nomor")
 
             if masked and not self._fill_full_names(api, pending, masked, name_leftover):
                 return ("stopped", [])
@@ -377,7 +393,8 @@ class CekNikNpwpAction(BaseAction):
                 self._counts["validated"] += 1
                 named += 1
             got = start + len(sub)
-            self.update_progress(f"Mengambil nama lengkap {got}/{len(ids)} nomor", 10 + int(got / len(ids) * 80))
+            self._api_done += len(sub) / 2
+            self._api_progress(f"Mengambil nama lengkap {got}/{len(ids)} nomor")
         log.info(f"API CoreTax: {named} nama lengkap dari search/nik, {failed} dicek lewat form e-Bupot")
         return True
 
@@ -396,24 +413,25 @@ class CekNikNpwpAction(BaseAction):
         total = len(pending)
         previous_name = None
         consecutive_errors = 0
+        base = max(self._pct, 10)  # carry on from the API path; never go back
 
         for idx, (item, id_number) in enumerate(pending):
             if self.is_stop_requested():
                 log.warning(f"Form e-Bupot: stop requested at entry {idx + 1}/{total}")
-                self.update_progress("Proses dihentikan oleh user", 100)
+                self._progress("Proses dihentikan oleh user", 100)
                 return False
 
             log.info("-" * 80)
             log.info(f"Form e-Bupot: entry {idx + 1}/{total}")
-            self.update_progress(f"Validasi {idx + 1}/{total}: {id_number}",
-                                 10 + int((idx / total) * 80))
+            self._progress(f"Validasi {idx + 1}/{total}: {id_number}",
+                           base + int((idx / total) * max(0, 95 - base)))
 
             status, new_name = self.validate_id_on_website(id_number, previous_name)
 
             if status == "Stopped":
                 # Leave the entry untouched so it is validated on the next run
                 log.warning(f"Form e-Bupot: stop requested during entry {idx + 1}/{total} - entry left unchanged")
-                self.update_progress("Proses dihentikan oleh user", 100)
+                self._progress("Proses dihentikan oleh user", 100)
                 return False
 
             if status == "Valid":
@@ -443,7 +461,7 @@ class CekNikNpwpAction(BaseAction):
 
             if consecutive_errors >= self.MAX_CONSECUTIVE_ERRORS:
                 log.error(f"Form e-Bupot: {consecutive_errors} consecutive errors - aborting (session expired?)")
-                self.update_progress(
+                self._progress(
                     f"Dihentikan: {self.MAX_CONSECUTIVE_ERRORS} error berturut-turut, cek sesi login", 100
                 )
                 return False

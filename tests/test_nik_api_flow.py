@@ -511,3 +511,57 @@ def test_name_failure_then_batch_fallback_sends_both_to_form(monkeypatch):
     assert sorted(sent) == sorted([nik(i) for i in range(500, 600)] + [nik(0), nik(1)])
     assert len(sent) == len(set(sent))
     assert not any("*" in (r.get("nama") or "") for r in rows)
+
+
+# --- progress percentages never go backwards ---------------------------------
+
+def run_with_percentages(rows, use_api=True):
+    action = CekNikNpwpAction(None, MagicMock(), rows, use_api=use_api)
+    steps = []
+    action.set_progress_callback(lambda msg, pct: steps.append((pct, msg)))
+    ok = action.execute()
+    return ok, steps
+
+
+def assert_never_backwards(steps):
+    pcts = [p for p, _ in steps]
+    assert pcts == sorted(pcts), steps
+
+
+def test_progress_never_goes_back_while_fetching_names(monkeypatch):
+    known = {nik(i): (MASKED, "ACTIVE") for i in range(0, 600, 2)}
+    use_fake_api(monkeypatch, known=known, full={i: "NAMA" for i in known})
+    record_form(monkeypatch)
+    ok, steps = run_with_percentages([pending_row(i) for i in range(600)])
+    assert ok is True
+    assert_never_backwards(steps)
+    assert any(m.startswith("Mengambil nama lengkap") for _, m in steps)
+    api_steps = [p for p, m in steps if m.startswith(("Validasi API", "Mengambil nama lengkap"))]
+    assert api_steps[-1] == 90 and steps[-1][0] == 100
+
+
+def test_progress_never_goes_back_into_the_form(monkeypatch):
+    use_fake_api(monkeypatch, known={nik(1): (MASKED, "ACTIVE")})  # search/nik fails → form
+    monkeypatch.setattr(CekNikNpwpAction, "validate_id_on_website", lambda self, *a, **k: ("Valid", "BUDI"))
+    ok, steps = run_with_percentages([pending_row(1), pending_row(2)])
+    assert ok is True
+    assert_never_backwards(steps)
+    form_steps = [p for p, m in steps if m.startswith("Validasi 1/")]
+    assert form_steps and form_steps[0] >= 90
+
+
+def test_progress_never_goes_back_after_batch_fallback(monkeypatch):
+    use_fake_api(monkeypatch, script=[None, FAIL, FAIL])
+    monkeypatch.setattr(CekNikNpwpAction, "validate_id_on_website", lambda self, *a, **k: ("Invalid", None))
+    ok, steps = run_with_percentages([pending_row(i) for i in range(520)])
+    assert ok is True
+    assert_never_backwards(steps)
+
+
+def test_form_only_progress_runs_from_10_to_95(monkeypatch):
+    monkeypatch.setattr(CekNikNpwpAction, "validate_id_on_website", lambda self, *a, **k: ("Valid", "BUDI"))
+    ok, steps = run_with_percentages([pending_row(i) for i in range(4)], use_api=False)
+    assert ok is True
+    assert_never_backwards(steps)
+    form = [p for p, m in steps if m.startswith("Validasi ") and "/" in m]
+    assert form[0] == 10 and form[-1] <= 95 and steps[-1][0] == 100
