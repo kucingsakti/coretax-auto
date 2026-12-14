@@ -122,3 +122,14 @@ def test_save_xlsx_sheets_writes_other_values_as_text(sheet_handler):
 
     ws = load_workbook(path)["S"]
     assert (ws["A2"].value, ws["A3"].value) == ("{'a': 1}", "[1, 2]")
+
+
+def test_save_xlsx_sheets_writes_datetime_with_time(sheet_handler):
+    rows = [{"tgl": date(2026, 12, 10), "n": datetime(2026, 11, 3, 10, 22, 11)}]
+    path = sheet_handler.save_xlsx_sheets({"Faktur": (COLUMNS, rows)}, "dt.xlsx")
+
+    ws = load_workbook(path)["Faktur"]
+    tgl, stamp = ws["B2"], ws["D2"]
+    assert tgl.value == datetime(2026, 12, 10) and tgl.number_format == "dd-mm-yyyy"
+    assert stamp.value == datetime(2026, 11, 3, 10, 22, 11)
+    assert stamp.number_format == "dd-mm-yyyy hh:mm:ss"

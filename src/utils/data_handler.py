@@ -158,10 +158,11 @@ class DataHandler:
                         value = ILLEGAL_CHARACTERS_RE.sub("", value)
                         cell.value = value
                         cell.data_type = "s"
-                    elif isinstance(value, date):
+                    elif isinstance(value, date):  # datetime included: it is a date subclass
+                        fmt = "dd-mm-yyyy hh:mm:ss" if isinstance(value, datetime) else "dd-mm-yyyy"
                         cell.value = value
-                        cell.number_format = "dd-mm-yyyy"
-                        value = "dd-mm-yyyy"
+                        cell.number_format = fmt
+                        value = fmt
                     elif isinstance(value, (bool, int, float)):
                         cell.value = value
                     else:
