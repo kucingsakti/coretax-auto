@@ -181,6 +181,9 @@ class Config:
                 # After login, switch to the second account of the profile menu's
                 # impersonate list (the company the login account represents)
                 "auto_impersonate": True,
+                # Send CoreTax pages a mousemove every minute so the ~15 minute
+                # idle sign-out never fires while the app's browser is open
+                "keep_session_alive": True,
             }
         }
         log.info("Loaded default configuration")

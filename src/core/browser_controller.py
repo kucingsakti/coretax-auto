@@ -24,6 +24,7 @@ from src.core.chrome_version import detect_chrome_major
 from src.core.chromedriver_cache import ensure_driver
 from src.core.config import config, normalize_version_main
 from src.core.proxy_manager import ProxyManager
+from src.core.session_keepalive import install_keepalive
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
 
@@ -189,6 +190,11 @@ class BrowserController:
 
             # Enable network tracking (only if Selenium Wire is available)
             self._enable_network_tracking()
+
+            # CoreTax signs out after ~15 minutes without page activity; the
+            # API-based actions make none, so keep the session alive
+            if config.get("coretax.keep_session_alive", True):
+                install_keepalive(self.driver)
 
             self.is_running = True
             log.info("Browser launched successfully")

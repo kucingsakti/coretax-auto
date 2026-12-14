@@ -68,6 +68,13 @@ validation:
   # Polling frequency for field change detection (fixed value)
   poll_frequency: 0.3  # seconds
 
+# CoreTax session
+coretax:
+  # CoreTax logs out after ~15 minutes without mouse/keyboard activity on its
+  # pages. When true, the app sends the page a small mouse movement every
+  # minute so the session stays open while the app's browser is open.
+  keep_session_alive: true
+
 # Credential settings
 credentials:
   username: ""
