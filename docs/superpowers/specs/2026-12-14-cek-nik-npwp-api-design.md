@@ -119,6 +119,23 @@ Diukur langsung dengan nomor sintetis yang tidak terdaftar, plus dua penanda yan
 
 Keputusan user: 500 nomor per kelompok dengan jeda 0,2 detik, berurutan (tidak paralel, agar tidak membanjiri server DJP). Jeda tetap 3 detik setelah membuka halaman hanya dipakai cara lama (form). Perkiraan untuk 5.000 nomor: dari ±62 detik menjadi ±8 detik.
 
+## Nama lengkap lewat `search/nik` (2026-12-14, setelah rilis v1.0.21)
+
+Disetujui user: "ok kerjakan perbaikan nama lengkap lewat search/nik, pastikan berjalan dengan baik".
+
+**Temuan (dicek langsung dengan NIK uji dari user, dibandingkan dengan nama di form e-Bupot):**
+- `getTaxpayerDetail` (juga `search/taxpayerbytin` dan `generalinformation/taxpayerbytin`) mengembalikan nama **orang pribadi** yang disensor dengan `*`. Nama badan tidak disensor. v1.0.20 dan v1.0.21 karena itu mengisi nama tersensor untuk NIK.
+- `POST registrationportal/api/search/nik`, body `{"nik": <id>}` → `Payload.FirstName` sama persis dengan nama di form e-Bupot, tanpa sensor, ±50 ms. Frontend CoreTax sendiri memakai `FirstName` sebagai nama. Nomor tidak terdaftar → `Payload` kosong.
+- `search/nik` hanya menerima satu nomor. Paralel tidak mempercepat: 60 permintaan 3,3 detik berurutan, 3,0 / 2,6 detik dengan 4 / 8 paralel. Jadi permintaan dikirim berurutan.
+- `generalinformation/TaxpayerGeneralInfoByTin` ditolak ("Unauthorized").
+
+**Rancangan:**
+1. `getTaxpayerDetail` tetap menentukan Valid/Invalid dan `status_wp`, 500 nomor per permintaan.
+2. Nomor yang ditemukan dengan nama mengandung `*` diambil nama lengkapnya lewat `search/nik`, berurutan, 25 nomor per panggilan skrip (agar Stop tetap cepat terasa). Hanya `{id, name, error}` yang keluar dari halaman.
+3. Kalau `search/nik` gagal, kosong, atau tetap bersensor, nomor itu dicek lewat form e-Bupot (yang menampilkan nama lengkap), dengan `status_wp` dari `getTaxpayerDetail`. Nama bersensor tidak pernah ditulis ke baris.
+4. Baris berstatus Valid yang namanya mengandung `*` (hasil v1.0.20/v1.0.21 atau Excel ekspornya) tidak dilewati, tetapi dicek ulang.
+5. Log hanya berisi jumlah. Biaya: ±50 ms per orang pribadi yang ditemukan (1.000 NIK terdaftar ±50 detik).
+
 ## Diserahkan ke pembangun
 
 - Nama fungsi dan konstanta internal.
