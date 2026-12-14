@@ -1,7 +1,7 @@
 {
-  "version": "1.0.20",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.20.zip",
-  "release_date": "2026-12-14T08:34:34.858150+00:00",
-  "notes": "v1.0.20: Cek NIK/NPWP kini lewat API CoreTax (100 nomor sekaligus, jauh lebih cepat) dengan cara lama sebagai cadangan; tambah kolom Status WP (ACTIVE/INACTIVE) di tabel, ekspor dan impor Excel.",
-  "sha256": "2bbce1d8807afc0124e809f9a413f13f8457796c6eac626b80df7b6ed0ae31ec"
+  "version": "1.0.21",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.21.zip",
+  "release_date": "2026-12-14T08:45:49.461093+00:00",
+  "notes": "v1.0.21: Cek NIK/NPWP lewat API kini jauh lebih cepat: 500 nomor per permintaan dengan jeda 0,2 detik (1.000 nomor sekitar 0,5 detik setelah halaman e-Bupot terbuka).",
+  "sha256": "dfd4155e959e89417613a5c4ca8948684e3cd80fdf9a2d1f7f8650432cb2d30b"
 }
