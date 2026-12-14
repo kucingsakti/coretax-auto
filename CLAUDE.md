@@ -16,11 +16,16 @@ setup.bat
 run.bat                      # activates venv and runs main.py
 venv\Scripts\python main.py  # direct
 
+# Tests (pytest is in requirements-dev.txt; no network or CoreTax login needed)
+venv\Scripts\python -m pip install -r requirements-dev.txt
+venv\Scripts\python -m pytest
+venv\Scripts\python -m pytest tests/test_config.py -v   # single file
+
 # Publish a release to Cloudflare R2 (zips a directory, uploads it, writes latest.json manifest)
 python src/upload_to_r2.py <artifact-file-or-dir> --version 1.0.17 --notes "..." [--dry-run] [--generate-only] [--write-local-manifest]
 ```
 
-The repo has no test suite and no lint config. You can only check behavior by running the GUI against a live CoreTax login. Running from source needs Google Chrome installed. On Linux, tkinter also needs `python3-tk`.
+Tests in `tests/` mock Selenium/Tk where practical. `conftest.py` stubs out the ChromeDriver download and kills any test that runs longer than 60 s (`CORETAX_TEST_TIMEOUT`). There is no lint config. Behavior against the real CoreTax site can only be checked by running the GUI with a live login. Running from source needs Google Chrome installed. On Linux, tkinter also needs `python3-tk`.
 
 ## Architecture
 
@@ -28,9 +33,9 @@ The repo has no test suite and no lint config. You can only check behavior by ru
 
 **Actions (`src/actions/`).** Each automation is a `BaseAction` subclass constructed with `(tax_type, driver, browser_controller=..., ...)` that implements `execute() -> bool`. Actions report progress via `update_progress(msg, pct)`, which calls the GUI's callback. They must poll `is_stop_requested()` in loops so the Stop button works. To add a main-tab action, you need to:
 1. Write the subclass.
-2. Add an `ActionType` enum value in `src/models/enums.py`. The GUI matches the dropdown selection to the enum by its `.value` string.
+2. Add an `ActionType` enum value in `src/models/enums.py`. The extract tab's radio buttons store `ActionType.value`, and the GUI matches it back to the enum.
 3. Add a branch to `CoreTaxAutoGUI.create_action()`.
-4. Add it to the dropdown action list in `create_coretax_tab()`.
+4. Add it to `DOWNLOAD_ACTIONS` or `DATA_ACTIONS` and give it a label in `ACTION_LABELS` (`src/gui/widgets.py`). Download actions also get the auto/manual "Mode Download" choice.
 
 NIK/NPWP, Cek Import and offline PDF rename have their own tabs and construct their actions directly.
 
@@ -39,7 +44,7 @@ NIK/NPWP, Cek Import and offline PDF rename have their own tabs and construct th
 2. Selenium Wire (skipped when frozen)
 3. Minimal `uc.Chrome`
 
-All three use `use_subprocess=False`, which is required for PyInstaller builds. `browser.version_main` pins the Chrome major version and must match the installed Chrome. After launch, it auto-logs in with the account chosen in `coretax.selected_account` / `coretax.accounts`.
+All three use `use_subprocess=False`, which is required for PyInstaller builds. `browser.version_main` pins the Chrome major version. When it is `null`, `src/core/chrome_version.py` detects the installed Chrome's major version. `src/core/chromedriver_cache.py` keeps one patched ChromeDriver per major version, so the driver is only downloaded when Chrome's major version changes. After launch, it auto-logs in with the account chosen in `coretax.selected_account` / `coretax.accounts`.
 
 Network capture (`get_latest_response`, `wait_for_network_response`) only works when the driver is Selenium Wire (`is_network_tracking_available()` checks `hasattr(driver, "requests")`). Because undetected_chromedriver normally wins the launch, actions must not assume network capture exists. Most of them scrape the PrimeNG DOM (`p-datatable`, `p-paginator-next`) and use `driver.execute_script`.
 
@@ -55,4 +60,4 @@ Network capture (`get_latest_response`, `wait_for_network_response`) only works 
 
 ## Stale documentation
 
-`README.txt` describes directories that don't exist in this repo (`build_tools/`, `releases/`, `documentation/`, `scripts/`). `src/docs/CONTRIBUTING.md` and other files in `src/docs/` mention Playwright. The app now uses Selenium / undetected-chromedriver only, though `ProxyManager` still has a leftover `format_proxy_for_playwright`. Trust the code over these docs.
+`src/docs/CONTRIBUTING.md` and other files in `src/docs/` mention Playwright. The app now uses Selenium / undetected-chromedriver only, though `ProxyManager` still has a leftover `format_proxy_for_playwright`. Trust the code over these docs.
