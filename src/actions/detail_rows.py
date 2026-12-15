@@ -191,6 +191,37 @@ def _is_returned(item: dict) -> bool:
     return any(item.get(field) not in (None, "") and item.get(field) != 0 for field in _RETURN_VALUE_FIELDS)
 
 
+# Return VAT is due on the return's DPP after its discount. Most items already hold
+# DPP Retur = Jumlah Retur x Harga Satuan - Diskon Retur; some XML returns still hold the
+# gross amount, with DPP Nilai Lain, PPN and PPnBM Retur computed from it.
+_RETURN_DERIVED_FIELDS = ("ReturnOtherTaxBase", "ReturnVAT", "ReturnSTLG")
+
+
+def _number(value) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _net_of_discount(item: dict) -> dict:
+    """The return item with its DPP and the amounts derived from it net of Diskon Retur, when they are gross."""
+    discount = _number(item.get("ReturnDiscount"))
+    base = _number(item.get("ReturnTaxBase"))
+    quantity = _number(item.get("ReturnQuantity"))
+    price = _number(item.get("UnitPrice"))
+    if None in (discount, base, quantity, price):
+        return item
+    if discount <= 1 or base <= discount or abs(base - quantity * price) > 1:
+        return item
+    net = base - discount
+    item = dict(item, ReturnTaxBase=round(net, 2))
+    for field in _RETURN_DERIVED_FIELDS:
+        value = _number(item.get(field))
+        if value is not None:
+            item[field] = round(value * net / base, 2)
+    return item
+
+
 class IncompleteDetail(Exception):
     """A view payload without FormDataObj."""
 
@@ -383,6 +414,8 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict, record: Opt
     for number, item in enumerate(items, start=1):
         if is_return(tax_type) and not _is_returned(item):
             continue  # an item of the original invoice that this return leaves out
+        if is_return(tax_type):
+            item = _net_of_discount(item)
         values = dict(key_values)
         values["no"] = number
         values["jenis"] = _ITEM_KIND.get(item.get("Type"), item.get("Type"))

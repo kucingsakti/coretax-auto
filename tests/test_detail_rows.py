@@ -355,6 +355,54 @@ def test_return_without_returned_items_keeps_its_faktur_row():
     assert faktur["nomor_retur"] == "RET-001"
 
 
+def gross_discount_item(**over):
+    """A return item whose DPP Retur is still Jumlah Retur x Harga Satuan, before its discount."""
+    row = return_item(ReturnQuantity=1.0, UnitPrice=250000.0, TotalPrice=250000.0, ReturnDiscount=25000.0,
+                      ReturnTaxBase=250000.0, ReturnOtherTaxBase=229166.67, ReturnVAT=27500.0, ReturnSTLG=0.0)
+    row.update(over)
+    return row
+
+
+@pytest.mark.parametrize("tax_type", [RPK, RPM])
+def test_return_item_with_gross_base_is_reduced_by_its_discount(tax_type):
+    _, barang = rows_from_payload(return_payload(rows=[gross_discount_item()]), tax_type, CODES)
+    b = barang[0]
+
+    assert b["dpp_retur"] == 225000.0
+    assert b["dpp_nilai_lain_retur"] == 206250.0  # 229166.67 x 225000 / 250000
+    assert b["ppn_retur"] == 24750.0              # 11% of DPP after discount
+    assert b["ppnbm_retur"] == 0.0
+    assert b["diskon_retur"] == 25000.0           # CoreTax values that are not derived stay as they are
+    assert b["total_harga"] == 250000.0
+
+
+def test_return_item_net_of_discount_is_unchanged():
+    row = gross_discount_item(ReturnTaxBase=225000.0, ReturnOtherTaxBase=206250.0, ReturnVAT=24750.0)
+    _, barang = rows_from_payload(return_payload(rows=[row]), RPM, CODES)
+    assert (barang[0]["dpp_retur"], barang[0]["dpp_nilai_lain_retur"], barang[0]["ppn_retur"]) == (225000.0, 206250.0, 24750.0)
+
+
+@pytest.mark.parametrize("over", [
+    {"ReturnDiscount": 0.0},
+    {"ReturnDiscount": 1.0},                       # a discount within rounding tells nothing
+    {"ReturnDiscount": 250000.0},                  # nothing left to tax: CoreTax's values stay
+    {"UnitPrice": None},
+    {"UnitPrice": "250000"},
+    {"ReturnQuantity": 2.0},                       # DPP Retur differs from Jumlah Retur x Harga: not gross
+])
+def test_return_item_left_as_is_when_not_clearly_gross(over):
+    row = gross_discount_item(**over)
+    _, barang = rows_from_payload(return_payload(rows=[row]), RPM, CODES)
+    assert barang[0]["dpp_retur"] == 250000.0
+    assert barang[0]["ppn_retur"] == 27500.0
+
+
+def test_json_record_has_return_item_after_discount():
+    faktur, barang = rows_from_payload(return_payload(rows=[gross_discount_item()]), RPM, CODES)
+    rec = json.loads(json.dumps(json_record(faktur, barang, RPM)))
+    assert rec["barang"][0]["dpp_retur"] == 225000.0 and rec["barang"][0]["ppn_retur"] == 24750.0
+
+
 def test_invoice_barang_keeps_zero_quantity_items():
     rows = [return_item(Quantity=0.0, ReturnQuantity=0.0)]
     _, barang = rows_from_payload(invoice_payload(rows=rows), PK, CODES)

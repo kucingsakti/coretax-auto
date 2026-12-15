@@ -142,3 +142,23 @@ Sumber: `doc` = `FormDataObj.TransactionDocumentData`, `buyer` = `FormDataObj.Bu
 - Kolom No tetap nomor urut di Detail Transaksi CoreTax, jadi bisa ada loncatan.
 - Baris Faktur tetap ditulis walaupun tidak ada barang yang diretur.
 - Barang faktur PK/PM tidak disaring.
+
+## Pembaruan 2026-12-15: DPP dan PPN retur setelah diskon
+
+**Aturan pajak (dari pengguna).** PPN retur dihitung dari DPP retur setelah dikurangi diskon retur.
+
+**Temuan data asli (tahun 2026).**
+- Hampir semua baris berdiskon sudah mengikuti aturan ini: DPP Retur = Jumlah Retur × Harga Satuan − Diskon Retur, dan PPN Retur dihitung dari DPP itu (464 dari 474 baris RPK).
+- Ada baris yang DPP Returnya masih kotor (= Jumlah Retur × Harga Satuan), dengan DPP Nilai Lain dan PPN Retur dihitung dari nilai kotor itu. Ini terjadi di RPM, 10 baris di 5 retur, dan di RPK, 4 baris di 3 retur. Semuanya retur dari XML.
+- Untuk RPM, total retur CoreTax sudah mengurangi diskon. Untuk 3 retur RPK itu, total CoreTax ikut tidak mengurangi diskon.
+
+**Aturan output.** Pilihan pengguna: koreksi semua baris yang belum dikurangi diskon.
+- Baris barang retur dianggap kotor bila semua syarat ini terpenuhi:
+  - Diskon Retur > 1;
+  - DPP Retur > Diskon Retur;
+  - DPP Retur sama dengan Jumlah Retur × Harga Satuan (toleransi 1 rupiah).
+- Untuk baris kotor:
+  - DPP Retur menjadi DPP Retur − Diskon Retur.
+  - DPP Nilai Lain, PPN dan PPnBM Retur diskalakan dengan rasio DPP bersih / DPP kotor, dibulatkan 2 desimal. Rumus aslinya (11/12, 12%) tidak diasumsikan.
+- Baris yang sudah bersih, nilai yang tidak berupa angka, dan barang faktur PK/PM tidak diubah. Total Harga dan Diskon Retur juga tetap.
+- Sheet Faktur tetap memuat total resmi CoreTax. Akibatnya, untuk 3 retur RPK itu, jumlah Barang akan berbeda dari total CoreTax sebesar diskonnya. Perbedaan itu menandai data CoreTax yang perlu dicek.
