@@ -1,7 +1,7 @@
 {
-  "version": "1.0.25",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.25.zip",
-  "release_date": "2026-12-15T02:32:47.445475+00:00",
-  "notes": "v1.0.25: Download Detail Data retur (RPK/RPM) kini hanya menulis barang yang benar-benar diretur. Barang faktur asal yang tidak diretur (Jumlah Retur 0) tidak lagi ikut; nomor baris tetap sama dengan Detail Transaksi CoreTax.",
-  "sha256": "ae5ce676baeefa082da82d48d7b2c4b076b2a7fa9c38b2a4d8d8b8539085c222"
+  "version": "1.0.26",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.26.zip",
+  "release_date": "2026-12-15T07:10:52.819888+00:00",
+  "notes": "v1.0.26: Download Detail Data retur (RPK/RPM): barang yang DPP Returnya belum dikurangi diskon kini dikoreksi. DPP Retur menjadi DPP dikurangi Diskon Retur, lalu DPP Nilai Lain, PPN dan PPnBM Retur dihitung ulang dari DPP setelah diskon.",
+  "sha256": "57d92553f021d952490130eee23f13f5d6a0792a3b66a2c8d9794343b3f60fbf"
 }
