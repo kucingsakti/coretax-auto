@@ -150,7 +150,8 @@ def test_columns_for_return_and_invoice():
     faktur_cols, barang_cols = columns_for(RPK)
     assert faktur_cols == RETUR_FAKTUR_COLUMNS
     assert barang_cols[0] == ("nomor_retur", "Nomor Retur")
-    assert barang_cols[-1] == ("pakai_dpp_nilai_lain_retur", "Pakai DPP Nilai Lain Retur")
+    assert barang_cols[-2] == ("pakai_dpp_nilai_lain_retur", "Pakai DPP Nilai Lain Retur")
+    assert barang_cols[-1] == ("dihitung_ulang", "Dihitung Ulang Setelah Diskon")
 
     faktur_cols, barang_cols = columns_for(PM)
     assert faktur_cols == FAKTUR_COLUMNS
@@ -374,12 +375,14 @@ def test_return_item_with_gross_base_is_reduced_by_its_discount(tax_type):
     assert b["ppnbm_retur"] == 0.0
     assert b["diskon_retur"] == 25000.0           # CoreTax values that are not derived stay as they are
     assert b["total_harga"] == 250000.0
+    assert b["dihitung_ulang"] is True
 
 
 def test_return_item_net_of_discount_is_unchanged():
     row = gross_discount_item(ReturnTaxBase=225000.0, ReturnOtherTaxBase=206250.0, ReturnVAT=24750.0)
     _, barang = rows_from_payload(return_payload(rows=[row]), RPM, CODES)
     assert (barang[0]["dpp_retur"], barang[0]["dpp_nilai_lain_retur"], barang[0]["ppn_retur"]) == (225000.0, 206250.0, 24750.0)
+    assert barang[0]["dihitung_ulang"] is False
 
 
 @pytest.mark.parametrize("over", [
@@ -395,12 +398,14 @@ def test_return_item_left_as_is_when_not_clearly_gross(over):
     _, barang = rows_from_payload(return_payload(rows=[row]), RPM, CODES)
     assert barang[0]["dpp_retur"] == 250000.0
     assert barang[0]["ppn_retur"] == 27500.0
+    assert barang[0]["dihitung_ulang"] is False
 
 
 def test_json_record_has_return_item_after_discount():
     faktur, barang = rows_from_payload(return_payload(rows=[gross_discount_item()]), RPM, CODES)
     rec = json.loads(json.dumps(json_record(faktur, barang, RPM)))
     assert rec["barang"][0]["dpp_retur"] == 225000.0 and rec["barang"][0]["ppn_retur"] == 24750.0
+    assert rec["barang"][0]["dihitung_ulang"] is True
 
 
 def test_invoice_barang_keeps_zero_quantity_items():

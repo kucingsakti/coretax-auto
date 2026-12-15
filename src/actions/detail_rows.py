@@ -159,6 +159,8 @@ RETUR_BARANG_EXTRA_COLUMNS = [
     ("jumlah_asal", "Jumlah Asal"),
     ("pakai_dpp_nilai_lain", "Pakai DPP Nilai Lain"),
     ("pakai_dpp_nilai_lain_retur", "Pakai DPP Nilai Lain Retur"),
+    # TRUE where DPP Retur still held its discount and the amounts were recalculated
+    ("dihitung_ulang", "Dihitung Ulang Setelah Diskon"),
 ]
 
 GAGAL_COLUMNS = [
@@ -414,9 +416,11 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict, record: Opt
     for number, item in enumerate(items, start=1):
         if is_return(tax_type) and not _is_returned(item):
             continue  # an item of the original invoice that this return leaves out
-        if is_return(tax_type):
-            item = _net_of_discount(item)
         values = dict(key_values)
+        if is_return(tax_type):
+            net = _net_of_discount(item)
+            values["dihitung_ulang"] = net is not item
+            item = net
         values["no"] = number
         values["jenis"] = _ITEM_KIND.get(item.get("Type"), item.get("Type"))
         values["satuan"] = label(item.get("Unit"))

@@ -162,3 +162,4 @@ Sumber: `doc` = `FormDataObj.TransactionDocumentData`, `buyer` = `FormDataObj.Bu
   - DPP Nilai Lain, PPN dan PPnBM Retur diskalakan dengan rasio DPP bersih / DPP kotor, dibulatkan 2 desimal. Rumus aslinya (11/12, 12%) tidak diasumsikan.
 - Baris yang sudah bersih, nilai yang tidak berupa angka, dan barang faktur PK/PM tidak diubah. Total Harga dan Diskon Retur juga tetap.
 - Sheet Faktur tetap memuat total resmi CoreTax. Akibatnya, untuk 3 retur RPK itu, jumlah Barang akan berbeda dari total CoreTax sebesar diskonnya. Perbedaan itu menandai data CoreTax yang perlu dicek.
+- Baris yang dikoreksi ditandai di kolom terakhir Barang retur, "Dihitung Ulang Setelah Diskon" (kunci JSON `dihitung_ulang`): TRUE untuk baris yang dihitung ulang, FALSE untuk yang lain.
