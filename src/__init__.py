@@ -2,5 +2,5 @@
 CoreTax Auto - Automation tool for CoreTax data extraction
 """
 
-__version__ = "1.0.23"
+__version__ = "1.0.24"
 __author__ = "Alvif Sandana Mahardika"
