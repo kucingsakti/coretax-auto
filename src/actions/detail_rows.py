@@ -181,6 +181,16 @@ _ITEM_KIND = {"GOODS": "Barang", "SERVICES": "Jasa"}
 _SELLER_SIDE = (TaxType.PAJAK_MASUKAN, TaxType.RETUR_PAJAK_MASUKAN)
 
 
+# A return's view lists every item of the original invoice; the ones it leaves out
+# have a zero ReturnQuantity and zero return amounts.
+_RETURN_VALUE_FIELDS = ("ReturnQuantity", "ReturnDiscount", "ReturnTaxBase", "ReturnOtherTaxBase", "ReturnVAT", "ReturnSTLG")
+
+
+def _is_returned(item: dict) -> bool:
+    """True when a return's item carries any return value: a quantity or an amount."""
+    return any(item.get(field) not in (None, "") and item.get(field) != 0 for field in _RETURN_VALUE_FIELDS)
+
+
 class IncompleteDetail(Exception):
     """A view payload without FormDataObj."""
 
@@ -371,6 +381,8 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict, record: Opt
     _, barang_columns = columns_for(tax_type)
     barang = []
     for number, item in enumerate(items, start=1):
+        if is_return(tax_type) and not _is_returned(item):
+            continue  # an item of the original invoice that this return leaves out
         values = dict(key_values)
         values["no"] = number
         values["jenis"] = _ITEM_KIND.get(item.get("Type"), item.get("Type"))

@@ -65,6 +65,16 @@ def return_item(**over):
     return row
 
 
+def unreturned_item(**over):
+    """An item of the original invoice that this return leaves out: CoreTax lists it with zero return values."""
+    row = return_item(
+        Name="TIDAK DIRETUR", OriginalQuantity=2.0, TotalPrice=0.0, ReturnQuantity=0.0, ReturnDiscount=0.0,
+        ReturnTaxBase=0.0, ReturnOtherTaxBase=0.0, ReturnVAT=0.0, ReturnSTLG=0.0,
+    )
+    row.update(over)
+    return row
+
+
 def return_payload(record_id="rr1", return_number="RET-001", rows=None, reporting="2026-12-12T07:00:00+07:00", **over):
     rows = [return_item()] if rows is None else rows
     payload = {

@@ -27,6 +27,7 @@ from tests.detail_payloads import (
     return_item,
     return_list_record,
     return_payload,
+    unreturned_item,
 )
 
 PK, PM = TaxType.PAJAK_KELUARAN, TaxType.PAJAK_MASUKAN
@@ -325,6 +326,39 @@ def test_return_new_fields():
     assert barang[0]["pakai_dpp_nilai_lain"] is True
     assert barang[0]["pakai_dpp_nilai_lain_retur"] is True
     assert barang[1]["pakai_dpp_nilai_lain_retur"] is False
+
+
+@pytest.mark.parametrize("tax_type", [RPK, RPM])
+def test_return_barang_keeps_only_returned_items(tax_type):
+    rows = [return_item(Name="A"), unreturned_item(), return_item(Name="C")]
+    faktur, barang = rows_from_payload(return_payload(rows=rows), tax_type, CODES)
+
+    assert [b["nama"] for b in barang] == ["A", "C"]
+    assert [b["no"] for b in barang] == [1, 3]  # the row number shown in CoreTax's Detail Transaksi
+    assert [b["nama"] for b in json_record(faktur, barang, tax_type)["barang"]] == ["A", "C"]
+
+
+@pytest.mark.parametrize("over", [
+    {"ReturnQuantity": None},
+    {"ReturnQuantity": 0, "ReturnTaxBase": 1000.0},
+    {"ReturnQuantity": 0, "ReturnVAT": 110.0},
+    {"ReturnQuantity": 0, "ReturnDiscount": 50.0},
+])
+def test_return_item_with_any_return_value_is_kept(over):
+    _, barang = rows_from_payload(return_payload(rows=[unreturned_item(**over)]), RPK, CODES)
+    assert len(barang) == (0 if over == {"ReturnQuantity": None} else 1)
+
+
+def test_return_without_returned_items_keeps_its_faktur_row():
+    faktur, barang = rows_from_payload(return_payload(rows=[unreturned_item()]), RPK, CODES)
+    assert barang == []
+    assert faktur["nomor_retur"] == "RET-001"
+
+
+def test_invoice_barang_keeps_zero_quantity_items():
+    rows = [return_item(Quantity=0.0, ReturnQuantity=0.0)]
+    _, barang = rows_from_payload(invoice_payload(rows=rows), PK, CODES)
+    assert len(barang) == 1 and barang[0]["jumlah"] == 0.0
 
 
 def test_invoice_barang_has_other_tax_base_flag():

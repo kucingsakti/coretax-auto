@@ -127,3 +127,18 @@ Sumber: `doc` = `FormDataObj.TransactionDocumentData`, `buyer` = `FormDataObj.Bu
   - Tanpa record, kolom daftar kosong.
 - **Action.** Record daftar ikut diteruskan.
 - **Penulis XLSX.** Tanggal-jam ditulis dengan jam, tanggal tetap `dd-mm-yyyy`.
+
+## Pembaruan 2026-12-15: barang retur hanya yang diretur
+
+**Temuan data asli (tahun 2026).**
+- View retur memuat semua barang faktur asal, termasuk yang tidak diretur.
+- Di RPK, 109 dari 522 retur memuat barang yang tidak diretur, 1.231 dari 2.795 baris. Hampir semuanya retur input manual di portal. Semua baris RPM memang diretur.
+- Baris yang tidak diretur punya `ReturnQuantity` 0, semua nilai retur 0 dan `TotalPrice` 0. `Quantity` berisi jumlah faktur asal.
+- `Quantity` tidak bisa dipakai sebagai jumlah retur: di retur XML sering 0 atau berbeda dari `ReturnQuantity`.
+
+**Aturan.**
+- Sheet Barang retur (RPK dan RPM, XLSX dan JSON) hanya memuat barang yang diretur.
+- Barang dianggap diretur bila salah satu dari `ReturnQuantity`, `ReturnDiscount`, `ReturnTaxBase`, `ReturnOtherTaxBase`, `ReturnVAT` atau `ReturnSTLG` terisi dan bukan 0. Nilai uang retur ikut diperiksa, supaya total retur tidak pernah kehilangan baris yang bernilai.
+- Kolom No tetap nomor urut di Detail Transaksi CoreTax, jadi bisa ada loncatan.
+- Baris Faktur tetap ditulis walaupun tidak ada barang yang diretur.
+- Barang faktur PK/PM tidak disaring.
