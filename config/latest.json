@@ -1,7 +1,7 @@
 {
-  "version": "1.0.23",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.23.zip",
-  "release_date": "2026-12-14T09:43:23.343265+00:00",
-  "notes": "v1.0.23: progres Cek NIK/NPWP tidak lagi mundur saat mengambil nama lengkap atau pindah ke cara lama (form e-Bupot).",
-  "sha256": "7e45a9f98effec66b4550ee799a21ea7d5aca2613d548d29e2a361266dbf4b44"
+  "version": "1.0.24",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.24.zip",
+  "release_date": "2026-12-15T01:49:52.605847+00:00",
+  "notes": "v1.0.24: Download Detail Data kini memuat field lengkap (ID TKU, dokumen pendukung, status e-Sign, penandatangan, tanggal dibuat/diubah dengan jam, saluran/metode input, sisa DPP/PPN, dll.) untuk PK, PM, RPK dan RPM. Kolom lama tetap di posisi yang sama.",
+  "sha256": "7f1ada27f474f50147b5fe286e9f1cfe4253d6a5f0c80c422343dbf93fab6588"
 }
