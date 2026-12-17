@@ -1,7 +1,7 @@
 {
-  "version": "1.0.28",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.28.zip",
-  "release_date": "2026-12-17T02:12:39.196430+00:00",
-  "notes": "v1.0.28: Download Detail Data retur (RPK/RPM): sheet Barang mendapat kolom bantu berisi nilai asli CoreTax (DPP, DPP Nilai Lain, PPN dan PPnBM Retur) di samping nilai yang dihitung ulang setelah diskon.",
-  "sha256": "576bc91d459805964a66fcd5f5d02821c961ea81d4c18330f05b703a907df3fb"
+  "version": "1.0.29",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.29.zip",
+  "release_date": "2026-12-17T04:08:50.913565+00:00",
+  "notes": "Fitur baru: Upload Faktur Pajak Keluaran (Pratinjau dan Upload dengan tanda tangan) per Masa Pajak, dengan konfirmasi, laporan XLSX, dan kolom Kata Sandi Penanda Tangan di Settings",
+  "sha256": "218b2131b6081acb50c68a2cc1be465e7d4319552e6ad714cd9b7eca6ce615e1"
 }
