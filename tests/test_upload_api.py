@@ -46,6 +46,9 @@ def test_scripts_target_endpoints():
     # The signer script reads the claims in the page and returns no header or token
     assert "Impersonating" in upload_api.SIGNER_SCRIPT
     assert "Authorization" in upload_api.SIGNER_SCRIPT
+    assert "vat_status" in upload_api.SIGNER_SCRIPT and "'vatStatus'" in upload_api.SIGNER_SCRIPT
+    # Without vatStatus the submit script sends nothing and says so with status -1
+    assert "status: -1" in upload_api.SUBMIT_SCRIPT
 
 
 def test_password_only_passed_as_argument():

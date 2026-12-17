@@ -15,7 +15,7 @@ PASSWORD = "rahasia-123"
 NIK = "nik-penanda-tangan"
 LIST_URL = "https://coretaxdjp.pajak.go.id/einvoiceportal/api/outputinvoice/list"
 CAPTURED = {"url": LIST_URL, "body": {"TaxpayerAggregateIdentifier": "tp", "Rows": 50, "First": 0}}
-SIGNER = {"status": 200, "signer_id": NIK, "signed_taxpayer_id": "rid", "error": None,
+SIGNER = {"status": 200, "signer_id": NIK, "signed_taxpayer_id": "rid", "error": None, "vat_status": True,
           "providers": [{"Code": "08", "CodeDescription": "Lain"}, {"Code": "00", "CodeDescription": "Kode Otorisasi DJP"}]}
 
 
@@ -68,6 +68,8 @@ class FakeUploadApi:
         if self.after is None:
             return {"status": 200, "records": approved(self.records)}
         batch = self.after.pop(0) if len(self.after) > 1 else self.after[0]
+        if isinstance(batch, Exception):
+            raise batch
         return {"status": 200, "records": list(batch)}
 
     def signer(self):
@@ -461,3 +463,69 @@ def test_requires_masa_pajak(make_action):
     assert a.execute() is False
     assert a.navigated == 0
     assert a.messages[-1] == "ERROR: Upload Faktur memerlukan Masa Pajak (bulan dan tahun)"
+
+
+def test_missing_vat_status_stops_before_password_check(make_action):
+    api = FakeUploadApi(three(), signer=dict(SIGNER, vat_status=False))
+    a = make_action(api)
+
+    assert a.execute() is False
+    assert not api.validate_calls and not api.submits
+    assert "vatStatus" in a.messages[-1]
+
+
+def test_submit_not_sent_by_page_halts_without_unknown(make_action, tmp_path):
+    records = [rec(i) for i in range(1, 4)]
+    api = FakeUploadApi(records, submit=lambda ids, n: {"status": -1, "ok": False, "message": ""}, after=[records])
+    a = make_action(api)
+
+    assert a.execute() is False
+    assert len(api.submits) == 1
+    [path] = reports(tmp_path)
+    _, rows = sheet(path)
+    assert all(r["Keterangan"].startswith("Tidak dikirim") for r in rows)
+    assert "tidak diketahui;" not in a.messages[-1]
+
+
+def test_recheck_exception_still_writes_report(make_action, tmp_path):
+    from selenium.common.exceptions import TimeoutException
+
+    records = three()
+    api = FakeUploadApi(records, after=[TimeoutException("script timeout")])
+    a = make_action(api)
+
+    assert a.execute() is False
+    [path] = reports(tmp_path)
+    _, rows = sheet(path)
+    assert [r["Keterangan"] for r in rows] == ["Terkirim"] * 3
+    # sent, final status never read: not "masih CREATED"
+    assert a.messages[-1].startswith("Selesai: 0 faktur APPROVED, 0 masih CREATED, 3 gagal/tidak diketahui.")
+    assert "3 faktur sudah terkirim tetapi belum APPROVED atau statusnya belum terbaca" in a.messages[-1]
+
+
+def test_sent_but_still_created_warns(make_action, tmp_path):
+    records = three()
+    api = FakeUploadApi(records, after=[records])
+    a = make_action(api)
+
+    a.execute()
+
+    assert "3 faktur sudah terkirim tetapi belum APPROVED atau statusnya belum terbaca" in a.messages[-1]
+    [path] = reports(tmp_path)
+    catatan = load_workbook(path)["Catatan"]
+    assert "sudah terkirim" in catatan["A2"].value
+
+
+def test_report_write_failure_still_reports_summary(make_action, tmp_path):
+    records = three()
+    api = FakeUploadApi(records)
+    a = make_action(api)
+
+    def broken(*args, **kwargs):
+        raise PermissionError("locked")
+
+    a.data_handler.save_xlsx_sheets = broken
+
+    assert a.execute() is True
+    assert a.messages[-1].startswith("Selesai: 3 faktur APPROVED, 0 masih CREATED, 0 gagal/tidak diketahui.")
+    assert "Laporan XLSX gagal ditulis (PermissionError)" in a.messages[-1]

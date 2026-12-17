@@ -1615,7 +1615,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             current_account_name = self.account_menu.get()
             username = self.username_entry.get().strip()
             password = self.password_entry.get().strip()
-            sign_pass = self.sign_pass_entry.get().strip()
+            sign_pass = self.sign_pass_entry.get()  # a password is kept exactly as typed
             version_main_raw = self.browser_version_main_entry.get().strip()
             if not version_main_raw:
                 version_main_value = None
@@ -2561,9 +2561,14 @@ class CoreTaxAutoGUI(ctk.CTk):
 
         def ask():
             try:
+                # The browser is usually in front: bring the app up so the dialog is seen
+                self.deiconify()
+                self.lift()
+                self.focus_force()
                 answer["yes"] = bool(
                     messagebox.askyesno(
-                        "Konfirmasi Upload Faktur", message, icon="warning", default="no"
+                        "Konfirmasi Upload Faktur", message,
+                        icon="warning", default="no", parent=self,
                     )
                 )
             finally:

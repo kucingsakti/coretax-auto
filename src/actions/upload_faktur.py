@@ -43,6 +43,11 @@ NOTE_UNKNOWN = "Hasil tidak diketahui (koneksi), cek di CoreTax"
 NOTE_STOPPED = "Tidak dikirim (dihentikan user)"
 NOTE_HALTED = "Tidak dikirim (pengiriman berhenti setelah kesalahan koneksi)"
 NOTE_SESSION = "Tidak dikirim (sesi CoreTax kedaluwarsa)"
+NOTE_PAGE = "Tidak dikirim (data halaman CoreTax tidak lengkap)"
+VAT_STATUS_MISSING = (
+    "Status PPN faktur (vatStatus) tidak ditemukan di halaman CoreTax; "
+    "muat ulang halaman Pajak Keluaran lalu coba lagi"
+)
 NOTE_PREVIEW = "Pratinjau, belum dikirim"
 CANCELLED_MESSAGE = "Upload dibatalkan, tidak ada faktur yang dikirim"
 SHEET = "Upload Faktur"
@@ -73,6 +78,13 @@ def _password_key(account: str, password: str) -> tuple:
 def _date_value(text):
     parsed = _parse_date(text)
     return parsed.date() if parsed else text
+
+
+def _pending_warning(count: int) -> str:
+    return (
+        f"{count} faktur sudah terkirim tetapi belum APPROVED atau statusnya belum terbaca; cek di CoreTax "
+        f"sebelum menjalankan Upload lagi, karena faktur yang masih CREATED akan dikirim ulang"
+    )
 
 
 def _unknown_warning(count: int) -> str:
@@ -138,7 +150,7 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
             self.update_progress(SESSION_EXPIRED_MESSAGE, 0)
             return False
         except Exception as e:
-            # A foreign exception text may echo script arguments: scrub it, log its type only
+            # A foreign exception text may echo script arguments: the message is scrubbed of the password
             log.error(f"Upload Faktur gagal: {type(e).__name__}")
             self.update_progress(self._scrub(f"ERROR: {type(e).__name__}: {e}"), 0)
             return False
@@ -215,6 +227,10 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
             )
             return None
 
+        if not signer.get("vat_status"):
+            self._fail(VAT_STATUS_MISSING)
+            return None
+
         self.update_progress("Memeriksa kata sandi penanda tangan...", 35)
         nik = signer["signer_id"]
         try:
@@ -286,6 +302,12 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
             except Exception as e:
                 log.error(f"Upload kelompok {number} tidak terbaca: {type(e).__name__}")
                 result = {"status": 0, "ok": False, "message": ""}
+            if result.get("status") == -1:
+                # The page refused to send it (no VAT status): nothing reached CoreTax
+                log.error(f"Upload kelompok {number} tidak dikirim: {VAT_STATUS_MISSING}")
+                halt_note = NOTE_PAGE
+                notes.update({rid: halt_note for rid in ids})
+                continue
             if result.get("status") == 200 and result.get("ok"):
                 kind, note = "ok", NOTE_SENT
                 log.info(f"Upload kelompok {number}: {len(ids)} faktur terkirim")
@@ -304,31 +326,47 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
         final = {} if stopped else self._recheck(outcome)
         rows = [self._row(r, final.get(r.get("RecordId")), notes.get(r.get("RecordId"), "")) for r in records]
 
-        approved = sum(1 for row in rows if row["status_akhir"] == APPROVED)
-        unknown = sum(
-            1 for r, row in zip(records, rows)
-            if outcome.get(r.get("RecordId")) == "unknown" and row["status_akhir"] != APPROVED
-        )
-        gagal = sum(
-            1 for r, row in zip(records, rows)
-            if row["status_akhir"] != APPROVED and (
-                outcome.get(r.get("RecordId")) in ("failed", "unknown")
-                or row["status_akhir"] not in (None, "", CREATED)
-            )
-        )
-        created = len(rows) - approved - gagal
-        warning = _unknown_warning(unknown) if unknown else None
-        path = self._save(rows, prefix="upload_faktur", notes=[warning] if warning else [])
+        approved = created = gagal = unknown = pending = 0
+        for record, row in zip(records, rows):
+            kind, status = outcome.get(record.get("RecordId")), row["status_akhir"]
+            if status == APPROVED:
+                approved += 1
+            elif kind in ("failed", "unknown"):
+                gagal += 1
+                unknown += kind == "unknown"
+            elif kind == "ok":
+                # Sent; CoreTax may still approve it, or its status was never read
+                pending += 1
+                if status == CREATED:
+                    created += 1
+                else:
+                    gagal += 1
+            elif status in (None, "", CREATED):
+                created += 1  # not sent
+            else:
+                gagal += 1
+        warnings = []
+        if unknown:
+            warnings.append(_unknown_warning(unknown))
+        if pending:
+            warnings.append(_pending_warning(pending))
+        try:
+            path = self._save(rows, prefix="upload_faktur", notes=warnings)
+            where = f"File: {path}"
+        except Exception as e:
+            # The upload already happened: the summary must still reach the user
+            log.error(f"Laporan Upload Faktur gagal ditulis: {type(e).__name__}")
+            where = f"Laporan XLSX gagal ditulis ({type(e).__name__})"
 
         if stopped:
             sent = sum(1 for kind in outcome.values() if kind != "unknown")
-            message = f"{STOPPED_MESSAGE}. {sent} faktur sudah dikirim sebelum berhenti. File: {path}"
+            message = f"{STOPPED_MESSAGE}. {sent} faktur sudah dikirim sebelum berhenti. {where}"
         else:
             message = (
                 f"Selesai: {approved} faktur APPROVED, {created} masih CREATED, {gagal} gagal/tidak diketahui. "
-                f"File: {path}"
+                f"{where}"
             )
-        if warning:
+        for warning in warnings:
             message += f". PERINGATAN: {warning}"
         success = not stopped and approved == len(rows)
         (log.info if success else log.warning)(message)
@@ -351,6 +389,10 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
                 records = self._fetch_all_records()
             except _SessionExpired:
                 log.warning("Sesi kedaluwarsa saat memeriksa status setelah upload")
+                break
+            except Exception as e:
+                # The upload already happened: report with what is known
+                log.error(f"Gagal memeriksa status setelah upload: {type(e).__name__}")
                 break
             if records is None:
                 break

@@ -38,11 +38,13 @@ FETCH_PAGE_SCRIPT = _POST_JS + """
 """
 
 # Reads the claims of the page's token and lists the signer's digital certificates.
-# Returns {status, signer_id, signed_taxpayer_id, providers: [{Code, CodeDescription}], error}.
+# Returns {status, signer_id, signed_taxpayer_id, providers: [{Code, CodeDescription}], error,
+# vat_status: whether the page holds the VAT status submit-list sends}.
 SIGNER_SCRIPT = _POST_JS + """
     var finish = arguments[arguments.length - 1];
     var fail = function (status, error) {
-        finish({status: status, signer_id: null, signed_taxpayer_id: null, providers: [], error: error});
+        finish({status: status, signer_id: null, signed_taxpayer_id: null, providers: [], error: error,
+                vat_status: false});
     };
     var auth = window.__coretaxAuth;
     var bearer = auth && auth.headers && auth.headers['Authorization'];
@@ -67,7 +69,8 @@ SIGNER_SCRIPT = _POST_JS + """
             finish({
                 status: 200, signer_id: signer, signed_taxpayer_id: taxpayer,
                 providers: list.map(function (p) { return {Code: p.Code, CodeDescription: p.CodeDescription}; }),
-                error: j && j.IsSuccessful === false ? (j.Message || 'Gagal di server') : null
+                error: j && j.IsSuccessful === false ? (j.Message || 'Gagal di server') : null,
+                vat_status: !!sessionStorage.getItem('vatStatus')
             });
         } catch (e) { fail(0, 'Jawaban tidak terbaca'); }
     });
@@ -89,14 +92,17 @@ VALIDATE_SIGN_SCRIPT = _POST_JS + """
 """
 
 # arguments: record ids, sign parameter, signed taxpayer id.
-# Returns {status, ok, message}; status 0 means no readable answer.
+# Returns {status, ok, message}; status 0 means no readable answer, status -1 that nothing
+# was sent because the page holds no VAT status.
 SUBMIT_SCRIPT = _POST_JS + """
     var finish = arguments[arguments.length - 1];
     var s = arguments[1] || {};
+    var vat = sessionStorage.getItem('vatStatus');
+    if (!vat) { finish({status: -1, ok: false, message: ''}); return; }
     var url = location.origin + '/einvoiceportal/api/outputinvoice/submit-list';
     var body = {
         RecordIds: arguments[0],
-        EinvoiceVATStatus: sessionStorage.getItem('vatStatus') || '',
+        EinvoiceVATStatus: vat,
         SignParameter: {Type: '02', Provider: s.Provider, SignerID: s.SignerID, SignerPassword: s.SignerPassword},
         SignedTaxpayerAggregateIdentifier: arguments[2]
     };

@@ -119,6 +119,8 @@ def test_confirm_from_worker_returns_answer(gui_app, monkeypatch, answer):
 
     def askyesno(title, message, **kwargs):
         asked.append((title, message, threading.current_thread() is threading.main_thread()))
+        assert kwargs.get("parent") is gui_app  # in front of the app window, not behind Chrome
+        assert kwargs.get("default") == "no"
         return answer
 
     monkeypatch.setattr("src.gui.app.messagebox.askyesno", askyesno)
@@ -153,12 +155,12 @@ def test_sign_pass_field_loads_and_saves(gui_app, monkeypatch):
         assert gui_app.sign_pass_entry.get() == "lama"
 
         gui_app.sign_pass_entry.delete(0, "end")
-        gui_app.sign_pass_entry.insert(0, "baru")
+        gui_app.sign_pass_entry.insert(0, " baru ")
         gui_app.save_settings()
 
         assert saved
         [acc] = config.get("coretax.accounts")
-        assert acc["sign_pass"] == "baru"
+        assert acc["sign_pass"] == " baru "  # a password is kept exactly as typed
         assert acc["password"] == gui_app.password_entry.get()
     finally:
         config.set("coretax.accounts", original)
