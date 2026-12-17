@@ -1,7 +1,7 @@
 {
-  "version": "1.0.30",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.30.zip",
-  "release_date": "2026-12-17T04:23:25.206194+00:00",
-  "notes": "Perbaikan Upload Faktur: request upload kini membawa TaxpayerAggregateIdentifier (sebelumnya ditolak CoreTax dengan 401, tidak ada faktur terkirim); pesan akhir menyebut alasan pengiriman berhenti",
-  "sha256": "0c85f4113910ae86bbc5a61567cadd978bb8d15e3f6d104e4559227a015f6798"
+  "version": "1.0.31",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.31.zip",
+  "release_date": "2026-12-17T04:43:58.242012+00:00",
+  "notes": "Upload Faktur: teks konfirmasi menyebut rentang Tanggal Faktur bila filter itu aktif; peringatan faktur ganda menyesuaikan aksi (tidak lagi menyebut PDF di luar Download PDF)",
+  "sha256": "0017fdbdd7a84e70cbea1e832b8b99489e94a1320668eebac6b98d935ad5163d"
 }
