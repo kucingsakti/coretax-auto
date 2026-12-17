@@ -35,7 +35,7 @@ Tests in `tests/` mock Selenium/Tk where practical. `conftest.py` stubs out the 
 1. Write the subclass.
 2. Add an `ActionType` enum value in `src/models/enums.py`. The extract tab's radio buttons store `ActionType.value`, and the GUI matches it back to the enum.
 3. Add a branch to `CoreTaxAutoGUI.create_action()`.
-4. Add it to `DOWNLOAD_ACTIONS` or `DATA_ACTIONS` and give it a label in `ACTION_LABELS` (`src/gui/widgets.py`). Download actions also get the auto/manual "Mode Download" choice.
+4. Add it to `DOWNLOAD_ACTIONS`, `DATA_ACTIONS` or `UPLOAD_ACTIONS` and give it a label in `ACTION_LABELS` (`src/gui/widgets.py`). Download actions also get the auto/manual "Mode Download" choice.
 
 NIK/NPWP, Cek Import and offline PDF rename have their own tabs and construct their actions directly.
 

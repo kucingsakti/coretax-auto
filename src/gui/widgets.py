@@ -19,6 +19,10 @@ DATA_ACTIONS = (
     ActionType.GET_DATA_JSON,
     ActionType.GET_DETAIL_DATA_JSON,
 )
+UPLOAD_ACTIONS = (
+    ActionType.UPLOAD_FAKTUR_PREVIEW,
+    ActionType.UPLOAD_FAKTUR,
+)
 ACTION_LABELS = {
     ActionType.DOWNLOAD_PDF: "Download PDF",
     ActionType.DOWNLOAD_XLSX: "Download XLSX (Ekspor Excel)",
@@ -27,6 +31,8 @@ ACTION_LABELS = {
     ActionType.GET_DETAIL_DATA_XLSX: "Ambil Detail Data (XLSX)",
     ActionType.GET_DATA_JSON: "Ambil Data (JSON)",
     ActionType.GET_DETAIL_DATA_JSON: "Ambil Detail Data (JSON)",
+    ActionType.UPLOAD_FAKTUR_PREVIEW: "Pratinjau Upload Faktur",
+    ActionType.UPLOAD_FAKTUR: "Upload Faktur (tanda tangan)",
 }
 
 COLOR_GREEN = "#2B7A0B"
