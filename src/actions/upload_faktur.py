@@ -44,6 +44,13 @@ NOTE_STOPPED = "Tidak dikirim (dihentikan user)"
 NOTE_HALTED = "Tidak dikirim (pengiriman berhenti setelah kesalahan koneksi)"
 NOTE_SESSION = "Tidak dikirim (sesi CoreTax kedaluwarsa)"
 NOTE_PAGE = "Tidak dikirim (data halaman CoreTax tidak lengkap)"
+TAXPAYER_MISSING = "Request daftar CoreTax tidak lengkap (id wajib pajak tidak ada); muat ulang halaman lalu coba lagi"
+HALT_REASONS = {
+    "session": "CoreTax menolak request upload (HTTP 401) setelah sesi diperbarui; "
+               "tidak ada faktur di kelompok itu yang diproses",
+    "page": "halaman CoreTax tidak menyimpan status PPN faktur (vatStatus); "
+            "tidak ada faktur di kelompok itu yang dikirim",
+}
 VAT_STATUS_MISSING = (
     "Status PPN faktur (vatStatus) tidak ditemukan di halaman CoreTax; "
     "muat ulang halaman Pajak Keluaran lalu coba lagi"
@@ -123,6 +130,7 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
         self.pdf_api = CoreTaxPdfApi(driver)
         self.upload_api = CoreTaxUploadApi(driver)
         self._statuses = [CREATED]
+        self._taxpayer_id = None
 
     # --- helpers -------------------------------------------------------------
 
@@ -173,9 +181,14 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
         self.update_progress("Navigasi ke Dashboard...", 5)
         if not self._navigate_and_filter():
             return False
-        if not self._captured_list():
+        captured = self._captured_list()
+        if not captured:
             self.update_progress(CAPTURE_MISSING_MESSAGE, 0)
             return False
+        # CoreTax's interceptor adds the represented taxpayer to every POST body
+        self._taxpayer_id = (captured.get("body") or {}).get("TaxpayerAggregateIdentifier")
+        if not self._taxpayer_id:
+            return self._fail(TAXPAYER_MISSING)
 
         self._statuses = [CREATED]
         records = self._fetch_all_records()
@@ -273,6 +286,7 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
         outcome = {}  # RecordId -> "ok" | "failed" | "unknown"
         stopped = False
         halt_note = None
+        halt_reason = None
         done = 0
         for number, batch in enumerate(batches, start=1):
             ids = [r.get("RecordId") for r in batch]
@@ -291,12 +305,13 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
             )
             try:
                 result = self._with_auth_retry(
-                    lambda: self.upload_api.submit(ids, sign_parameter, taxpayer_id),
+                    lambda: self.upload_api.submit(ids, sign_parameter, taxpayer_id, self._taxpayer_id),
                     lambda r: r.get("status") == 401,
                 )
             except _SessionExpired:
                 # A request CoreTax answered 401 was not processed
-                halt_note = NOTE_SESSION
+                log.error(f"Upload kelompok {number} tidak dikirim: {HALT_REASONS['session']}")
+                halt_note, halt_reason = NOTE_SESSION, HALT_REASONS["session"]
                 notes.update({rid: halt_note for rid in ids})
                 continue
             except Exception as e:
@@ -305,7 +320,7 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
             if result.get("status") == -1:
                 # The page refused to send it (no VAT status): nothing reached CoreTax
                 log.error(f"Upload kelompok {number} tidak dikirim: {VAT_STATUS_MISSING}")
-                halt_note = NOTE_PAGE
+                halt_note, halt_reason = NOTE_PAGE, HALT_REASONS["page"]
                 notes.update({rid: halt_note for rid in ids})
                 continue
             if result.get("status") == 200 and result.get("ok"):
@@ -366,6 +381,8 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
                 f"Selesai: {approved} faktur APPROVED, {created} masih CREATED, {gagal} gagal/tidak diketahui. "
                 f"{where}"
             )
+        if halt_reason:
+            message += f". Pengiriman berhenti: {halt_reason}"
         for warning in warnings:
             message += f". PERINGATAN: {warning}"
         success = not stopped and approved == len(rows)
