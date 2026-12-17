@@ -1,7 +1,7 @@
 {
-  "version": "1.0.27",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.27.zip",
-  "release_date": "2026-12-15T07:21:26.827938+00:00",
-  "notes": "v1.0.27: Download Detail Data retur (RPK/RPM): kolom baru 'Dihitung Ulang Setelah Diskon' di sheet Barang menandai baris yang DPP, DPP Nilai Lain, PPN dan PPnBM Returnya dihitung ulang setelah diskon (TRUE/FALSE).",
-  "sha256": "ad75d43ed2fcf70d107d88c3141abab629f8e3a5f880f3a8826db0888909ae44"
+  "version": "1.0.28",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.28.zip",
+  "release_date": "2026-12-17T02:12:39.196430+00:00",
+  "notes": "v1.0.28: Download Detail Data retur (RPK/RPM): sheet Barang mendapat kolom bantu berisi nilai asli CoreTax (DPP, DPP Nilai Lain, PPN dan PPnBM Retur) di samping nilai yang dihitung ulang setelah diskon.",
+  "sha256": "576bc91d459805964a66fcd5f5d02821c961ea81d4c18330f05b703a907df3fb"
 }
