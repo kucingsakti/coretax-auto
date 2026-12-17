@@ -101,10 +101,11 @@ def make_action(tmp_path, monkeypatch):
     made = []
 
     def make(api, confirm=lambda m: True, password=PASSWORD, account="CAP", preview=False, pdf=None,
-             bulan="Desember", tahun="2026"):
+             bulan="Desember", tahun="2026", dari=None, sampai=None):
         a = UploadFakturAction(
             TaxType.PAJAK_KELUARAN, MagicMock(), browser_controller=MagicMock(),
             masa_pajak_bulan=bulan, masa_pajak_tahun=tahun, preview=preview,
+            tanggal_faktur_dari=dari, tanggal_faktur_sampai=sampai,
             sign_password=password, account_name=account, confirm=confirm,
         )
         a.data_handler.xlsx_dir = tmp_path
@@ -562,3 +563,41 @@ def test_rejected_submit_says_why_sending_stopped(make_action, tmp_path):
     assert pdf.refresh_calls == 1
     assert "Pengiriman berhenti: CoreTax menolak request upload (HTTP 401)" in a.messages[-1]
     assert "tidak ada faktur di kelompok itu yang diproses" in a.messages[-1]
+
+
+def test_confirm_message_names_tanggal_range(make_action):
+    from datetime import date
+
+    asked = []
+    a = make_action(FakeUploadApi(three()), confirm=lambda m: asked.append(m) or False,
+                    dari=date(2026, 12, 1), sampai=date(2026, 12, 15))
+
+    a.execute()
+
+    assert asked[0].startswith(
+        "3 faktur CREATED Masa Pajak Desember 2026 dengan Tanggal Faktur 01-12-2026 s.d. 15-12-2026 "
+        "akan di-upload dan ditandatangani atas nama akun CAP."
+    )
+
+
+def test_confirm_message_names_single_tanggal(make_action):
+    from datetime import date
+
+    asked = []
+    day = date(2026, 12, 5)
+    a = make_action(FakeUploadApi(three()), confirm=lambda m: asked.append(m) or False, dari=day, sampai=day)
+
+    a.execute()
+
+    assert asked[0].startswith("3 faktur CREATED Masa Pajak Desember 2026 dengan Tanggal Faktur 05-12-2026 akan")
+
+
+def test_no_created_message_names_tanggal_range(make_action):
+    from datetime import date
+
+    a = make_action(FakeUploadApi([]), dari=date(2026, 12, 1), sampai=date(2026, 12, 15))
+
+    assert a.execute() is True
+    assert a.messages[-1] == (
+        "Tidak ada faktur CREATED pada Masa Pajak Desember 2026 dengan Tanggal Faktur 01-12-2026 s.d. 15-12-2026"
+    )

@@ -212,3 +212,44 @@ def test_submit_passes_taxpayer_argument():
     driver = FakeDriver({"status": 200, "ok": True, "message": ""})
     CoreTaxUploadApi(driver).submit(["r1"], {}, "rid", "tp")
     assert driver.calls[0][1] == (["r1"], {}, "rid", "tp")
+
+
+
+def _repeating_lister(monkeypatch, cls_hint):
+    from src.actions import invoice_list as list_mod
+
+    monkeypatch.setattr(list_mod, "LIST_PAGE_ROWS", 1)
+    lister = type("L", (_Lister,), {"RERUN_HINT": cls_hint} if cls_hint is not None else {})(MagicMock())
+    pages = [[{"RecordId": "a"}], [{"RecordId": "a"}], []]
+    lister._list_page = lambda first, rows: {"status": 200, "records": pages.pop(0)}
+    return lister
+
+
+def test_duplicate_warning_has_no_pdf_hint_by_default(monkeypatch):
+    lister = _repeating_lister(monkeypatch, None)
+
+    lister._fetch_all_records()
+
+    [warning] = [m for m in lister.messages if "muncul dua kali" in m]
+    assert warning == (
+        "PERINGATAN: 1 faktur muncul dua kali di daftar CoreTax; urutan daftar bergeser, "
+        "sebagian faktur mungkin terlewat. Jalankan ulang untuk melengkapi"
+    )
+
+
+def test_duplicate_warning_hints_per_action():
+    from src.actions.download_pdf import DownloadPDFAction
+    from src.actions.get_detail_data import GetDetailDataAction
+    from src.actions.upload_faktur import UploadFakturAction
+
+    assert DownloadPDFAction.RERUN_HINT == " (PDF yang sudah ada dilewati)"
+    assert UploadFakturAction.RERUN_HINT == " (faktur yang sudah ter-upload tidak dikirim lagi)"
+    assert GetDetailDataAction.RERUN_HINT == ""
+
+
+def test_duplicate_warning_appends_action_hint(monkeypatch):
+    lister = _repeating_lister(monkeypatch, " (contoh)")
+
+    lister._fetch_all_records()
+
+    assert any(m.endswith("Jalankan ulang untuk melengkapi (contoh)") for m in lister.messages)
