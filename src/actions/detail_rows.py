@@ -161,7 +161,18 @@ RETUR_BARANG_EXTRA_COLUMNS = [
     ("pakai_dpp_nilai_lain_retur", "Pakai DPP Nilai Lain Retur"),
     # TRUE where DPP Retur still held its discount and the amounts were recalculated
     ("dihitung_ulang", "Dihitung Ulang Setelah Diskon"),
+    # CoreTax's own amounts, as helper columns beside the recalculated ones (filled on every row)
+    ("dpp_retur_coretax", "DPP Retur (CoreTax)"),
+    ("dpp_nilai_lain_retur_coretax", "DPP Nilai Lain Retur (CoreTax)"),
+    ("ppn_retur_coretax", "PPN Retur (CoreTax)"),
+    ("ppnbm_retur_coretax", "PPnBM Retur (CoreTax)"),
 ]
+
+# Helper column keys -> the view Rows[] fields they keep untouched
+_ORIGINAL_RETURN_FIELDS = {
+    "dpp_retur_coretax": "ReturnTaxBase", "dpp_nilai_lain_retur_coretax": "ReturnOtherTaxBase",
+    "ppn_retur_coretax": "ReturnVAT", "ppnbm_retur_coretax": "ReturnSTLG",
+}
 
 GAGAL_COLUMNS = [
     ("nomor", "Nomor Faktur/Retur"),
@@ -418,6 +429,8 @@ def rows_from_payload(payload: dict, tax_type: TaxType, codes: dict, record: Opt
             continue  # an item of the original invoice that this return leaves out
         values = dict(key_values)
         if is_return(tax_type):
+            for key, field in _ORIGINAL_RETURN_FIELDS.items():
+                values[key] = item.get(field)
             net = _net_of_discount(item)
             values["dihitung_ulang"] = net is not item
             item = net
