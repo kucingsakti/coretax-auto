@@ -91,20 +91,24 @@ VALIDATE_SIGN_SCRIPT = _POST_JS + """
     });
 """
 
-# arguments: record ids, sign parameter, signed taxpayer id.
+# arguments: record ids, sign parameter, signed taxpayer id, represented taxpayer id
+# (TaxpayerAggregateIdentifier, which CoreTax's interceptor adds to every POST body;
+# without it submit-list answers 401).
 # Returns {status, ok, message}; status 0 means no readable answer, status -1 that nothing
-# was sent because the page holds no VAT status.
+# was sent because the page holds no VAT status or no taxpayer id was given.
 SUBMIT_SCRIPT = _POST_JS + """
     var finish = arguments[arguments.length - 1];
     var s = arguments[1] || {};
     var vat = sessionStorage.getItem('vatStatus');
-    if (!vat) { finish({status: -1, ok: false, message: ''}); return; }
+    var taxpayer = arguments[3];
+    if (!vat || !taxpayer) { finish({status: -1, ok: false, message: ''}); return; }
     var url = location.origin + '/einvoiceportal/api/outputinvoice/submit-list';
     var body = {
         RecordIds: arguments[0],
         EinvoiceVATStatus: vat,
         SignParameter: {Type: '02', Provider: s.Provider, SignerID: s.SignerID, SignerPassword: s.SignerPassword},
-        SignedTaxpayerAggregateIdentifier: arguments[2]
+        SignedTaxpayerAggregateIdentifier: arguments[2],
+        TaxpayerAggregateIdentifier: taxpayer
     };
     post(url, body, function (x) {
         var j = null;
@@ -138,6 +142,6 @@ class CoreTaxUploadApi:
         """{"status", "ok", "message"}: whether CoreTax accepts the signer password."""
         return self._run_async(VALIDATE_SIGN_SCRIPT, nik, password)
 
-    def submit(self, record_ids: list, sign_parameter: dict, signed_taxpayer_id: str) -> dict:
+    def submit(self, record_ids: list, sign_parameter: dict, signed_taxpayer_id: str, taxpayer_id: str) -> dict:
         """{"status", "ok", "message"} of one submit-list request (upload and sign)."""
-        return self._run_async(SUBMIT_SCRIPT, record_ids, sign_parameter, signed_taxpayer_id)
+        return self._run_async(SUBMIT_SCRIPT, record_ids, sign_parameter, signed_taxpayer_id, taxpayer_id)

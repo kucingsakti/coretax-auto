@@ -33,15 +33,16 @@ def approved(records):
 
 
 class FakePdfApi:
-    def __init__(self, refresh_ok=True):
+    def __init__(self, refresh_ok=True, captured=CAPTURED):
         self.refresh_ok = refresh_ok
         self.refresh_calls = 0
+        self._captured = captured
 
     def install_capture(self):
         pass
 
     def captured(self):
-        return CAPTURED
+        return self._captured
 
     def refresh_auth(self):
         self.refresh_calls += 1
@@ -60,6 +61,7 @@ class FakeUploadApi:
         self.submits = []
         self.validate_calls = []
         self.signer_calls = 0
+        self.taxpayer_ids = []
 
     def fetch_page(self, first, rows, statuses):
         self.fetch_statuses.append(statuses)
@@ -80,8 +82,9 @@ class FakeUploadApi:
         self.validate_calls.append((nik, password))
         return self.validate_answer
 
-    def submit(self, record_ids, sign_parameter, signed_taxpayer_id):
+    def submit(self, record_ids, sign_parameter, signed_taxpayer_id, taxpayer_id):
         self.submits.append((list(record_ids), sign_parameter, signed_taxpayer_id))
+        self.taxpayer_ids.append(taxpayer_id)
         answer = self.submit_answer(record_ids, len(self.submits))
         if isinstance(answer, Exception):
             raise answer
@@ -529,3 +532,33 @@ def test_report_write_failure_still_reports_summary(make_action, tmp_path):
     assert a.execute() is True
     assert a.messages[-1].startswith("Selesai: 3 faktur APPROVED, 0 masih CREATED, 0 gagal/tidak diketahui.")
     assert "Laporan XLSX gagal ditulis (PermissionError)" in a.messages[-1]
+
+
+def test_submit_carries_taxpayer_of_list_request(make_action):
+    api = FakeUploadApi(three())
+    make_action(api).execute()
+
+    # CoreTax's interceptor adds the represented taxpayer to every POST body
+    assert api.taxpayer_ids and set(api.taxpayer_ids) == {"tp"}
+
+
+def test_list_request_without_taxpayer_stops_before_confirm(make_action):
+    asked = []
+    captured = {"url": LIST_URL, "body": {"Rows": 50, "First": 0}}
+    api = FakeUploadApi(three())
+    a = make_action(api, confirm=lambda m: asked.append(m) or True, pdf=FakePdfApi(captured=captured))
+
+    assert a.execute() is False
+    assert not asked and not api.submits and not api.validate_calls
+
+
+def test_rejected_submit_says_why_sending_stopped(make_action, tmp_path):
+    pdf = FakePdfApi()
+    api = FakeUploadApi(three(), submit=lambda ids, n: {"status": 401, "ok": False, "message": ""})
+    a = make_action(api, pdf=pdf)
+
+    assert a.execute() is False
+    assert len(api.submits) == 2  # once, then once more after the session refresh
+    assert pdf.refresh_calls == 1
+    assert "Pengiriman berhenti: CoreTax menolak request upload (HTTP 401)" in a.messages[-1]
+    assert "tidak ada faktur di kelompok itu yang diproses" in a.messages[-1]

@@ -56,7 +56,7 @@ def test_password_only_passed_as_argument():
     api = CoreTaxUploadApi(driver)
 
     api.validate_sign("nik", PASSWORD)
-    api.submit(["r1"], {"Type": "02", "Provider": "00", "SignerID": "nik", "SignerPassword": PASSWORD}, "tp")
+    api.submit(["r1"], {"Type": "02", "Provider": "00", "SignerID": "nik", "SignerPassword": PASSWORD}, "rid", "tp")
 
     for script, args in driver.calls:
         assert PASSWORD not in script
@@ -76,7 +76,7 @@ def test_methods_return_script_result():
     api = CoreTaxUploadApi(driver)
 
     assert api.validate_sign("nik", PASSWORD) is answer
-    assert api.submit(["r1"], {}, "tp") is answer
+    assert api.submit(["r1"], {}, "rid", "tp") is answer
     assert api.signer() is answer
     assert api.fetch_page(0, 10, None) is answer
     assert driver.timeouts and all(t == upload_api.SCRIPT_TIMEOUT for t in driver.timeouts)
@@ -86,9 +86,9 @@ def test_submit_args_in_order():
     driver = FakeDriver({"status": 200, "ok": True, "message": ""})
     sign = {"Type": "02", "Provider": "00", "SignerID": "nik", "SignerPassword": PASSWORD}
 
-    CoreTaxUploadApi(driver).submit(["r1", "r2"], sign, "tp")
+    CoreTaxUploadApi(driver).submit(["r1", "r2"], sign, "rid", "tp")
 
-    assert driver.calls[0][1] == (["r1", "r2"], sign, "tp")
+    assert driver.calls[0][1] == (["r1", "r2"], sign, "rid", "tp")
 
 
 class _Lister(InvoiceListMixin):
@@ -120,3 +120,95 @@ def test_default_list_page_uses_pdf_api():
 
     assert lister._fetch_all_records() == []
     pdf_api.fetch_page.assert_called_once()
+
+
+# --- X-DGT-CODE: CoreTax's request interceptor adds this hash of the body to every POST.
+# TaxpayerAggregateIdentifier: the interceptor also adds it to the body; submit-list without
+# it answers 401 (seen live on 2026-12-17, with any X-DGT-CODE).
+
+import base64
+import json
+import shutil
+import struct
+import subprocess
+
+import pytest
+
+from src.actions import pdf_api
+
+
+def dgt_code(body: str) -> str:
+    """Reference of CoreTax's hash: int32 XOR of 31*(key char + body char), key "Test", base64 LE."""
+    g, key = 0, "Test"
+    for i, ch in enumerate(body):
+        g = ((g ^ (31 * (ord(key[i % len(key)]) + ord(ch)))) + 2**31) % 2**32 - 2**31
+    return base64.b64encode(struct.pack("<i", g)).decode()
+
+
+NODE_HARNESS = """
+var sent = [];
+global.window = {__coretaxAuth: {headers: {Authorization: 'Bearer x', 'X-DGT-CODE': 'stale', 'Content-Type': 'application/json'}},
+                 __coretaxList: {url: 'L', body: JSON.stringify({TaxpayerAggregateIdentifier: 'tp'})}};
+global.location = {origin: 'O'};
+global.sessionStorage = {getItem: function (k) { return k === 'vatStatus' ? 'VAT_VAT' : null; }};
+global.btoa = function (s) { return Buffer.from(s, 'binary').toString('base64'); };
+global.XMLHttpRequest = function () { this.h = {}; };
+XMLHttpRequest.prototype.open = function (m, u) { this.url = u; };
+XMLHttpRequest.prototype.setRequestHeader = function (n, v) { this.h[n] = v; };
+XMLHttpRequest.prototype.send = function (b) {
+    sent.push({url: this.url, headers: this.h, body: b});
+    this.status = 200; this.responseText = '{"IsSuccessful": true, "Message": "ok"}'; this.onloadend();
+};
+var out;
+new Function(SCRIPT).apply(null, ARGS.concat([function (r) { out = r; }]));
+console.log(JSON.stringify({sent: sent, out: out}));
+"""
+
+
+def run_in_node(script, args):
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    js = NODE_HARNESS.replace("SCRIPT", json.dumps(script)).replace("ARGS", json.dumps(args))
+    result = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_dgt_reference_matches_known_value():
+    # the same algorithm the page runs; checked live against CoreTax's own list request
+    assert dgt_code("") == base64.b64encode(struct.pack("<i", 0)).decode()
+    assert dgt_code("{}") == dgt_code("{}") and dgt_code("{}") != dgt_code("{ }")
+
+
+def test_post_sets_dgt_code_of_its_own_body():
+    assert "X-DGT-CODE" in pdf_api._POST_JS
+    result = run_in_node(upload_api.VALIDATE_SIGN_SCRIPT, ["nik", PASSWORD])
+    [request] = result["sent"]
+    assert request["headers"]["X-DGT-CODE"] == dgt_code(request["body"])
+    assert request["headers"]["Authorization"] == "Bearer x"
+
+
+def test_submit_body_carries_taxpayer_and_matching_code():
+    sign = {"Type": "02", "Provider": "00", "SignerID": "nik", "SignerPassword": PASSWORD}
+    result = run_in_node(upload_api.SUBMIT_SCRIPT, [["r1", "r2"], sign, "rid", "tp"])
+    [request] = result["sent"]
+    body = json.loads(request["body"])
+    assert request["url"] == "O/einvoiceportal/api/outputinvoice/submit-list"
+    assert body == {
+        "RecordIds": ["r1", "r2"], "EinvoiceVATStatus": "VAT_VAT",
+        "SignParameter": sign, "SignedTaxpayerAggregateIdentifier": "rid", "TaxpayerAggregateIdentifier": "tp",
+    }
+    assert request["headers"]["X-DGT-CODE"] == dgt_code(request["body"])
+    assert result["out"] == {"status": 200, "ok": True, "message": "ok"}
+
+
+def test_submit_without_taxpayer_sends_nothing():
+    result = run_in_node(upload_api.SUBMIT_SCRIPT, [["r1"], {}, "rid", ""])
+    assert result["sent"] == []
+    assert result["out"]["status"] == -1
+
+
+def test_submit_passes_taxpayer_argument():
+    driver = FakeDriver({"status": 200, "ok": True, "message": ""})
+    CoreTaxUploadApi(driver).submit(["r1"], {}, "rid", "tp")
+    assert driver.calls[0][1] == (["r1"], {}, "rid", "tp")

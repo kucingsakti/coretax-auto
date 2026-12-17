@@ -177,17 +177,33 @@ CAPTURED_SCRIPT = """
 
 AUTH_STAMP_SCRIPT = "return window.__coretaxAuth ? window.__coretaxAuth.stamp : 0;"
 
-# POST with the headers of CoreTax's latest request; done(xhr) when it ends
+# POST with the headers of CoreTax's latest request; done(xhr) when it ends.
+# CoreTax's request interceptor adds X-DGT-CODE (an int32 hash of the JSON text, key "Test",
+# base64 little-endian) to every POST. The server did not check it on 2026-12-17, but the
+# copied header is replaced by the hash of the body sent so replays match CoreTax's own.
 _POST_JS = """
+    var dgtCode = function (text) {
+        var g = new Int32Array(1), key = 'Test';
+        for (var i = 0; i < text.length; i++) {
+            g[0] ^= 31 * (key.charCodeAt(i % key.length) + text.charCodeAt(i));
+        }
+        var bytes = new Uint8Array(4);
+        new DataView(bytes.buffer).setInt32(0, g[0], true);
+        return btoa(String.fromCharCode.apply(null, bytes));
+    };
     var post = function (url, body, done) {
         var auth = window.__coretaxAuth;
         var headers = auth ? auth.headers : {};
+        var text = JSON.stringify(body);
         var x = new XMLHttpRequest();
         x.__coretaxReplay = true;
         x.open('POST', url);
-        Object.keys(headers).forEach(function (k) { x.setRequestHeader(k, headers[k]); });
+        Object.keys(headers).forEach(function (k) {
+            if (k.toLowerCase() !== 'x-dgt-code') { x.setRequestHeader(k, headers[k]); }
+        });
+        x.setRequestHeader('X-DGT-CODE', dgtCode(text));
         x.onloadend = function () { done(x); };
-        x.send(JSON.stringify(body));
+        x.send(text);
     };
 """
 
