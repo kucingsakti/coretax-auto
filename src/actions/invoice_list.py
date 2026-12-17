@@ -29,6 +29,9 @@ class InvoiceListMixin:
     self.update_progress and self.is_stop_requested.
     """
 
+    # What a rerun does with the invoices already handled, appended to the duplicate warning
+    RERUN_HINT = ""
+
     def _click_menu(self, element):
         """Click a sidebar item; a scrolled page puts it under the fixed top bar, then click by JS."""
         try:
@@ -167,8 +170,8 @@ class InvoiceListMixin:
             # so another record may have slipped past both pages.
             warning = (
                 f"PERINGATAN: {repeated} faktur muncul dua kali di daftar CoreTax; urutan daftar "
-                f"bergeser, sebagian faktur mungkin terlewat. Jalankan ulang untuk melengkapi "
-                f"(PDF yang sudah ada dilewati)"
+                f"bergeser, sebagian faktur mungkin terlewat. Jalankan ulang untuk melengkapi"
+                f"{self.RERUN_HINT}"
             )
             log.warning(warning)
             self.update_progress(warning, 28)

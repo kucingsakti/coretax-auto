@@ -49,6 +49,8 @@ FALLBACK_MESSAGE = "Request daftar CoreTax tidak tertangkap, memakai cara klik p
 class DownloadPDFAction(InvoiceListMixin, BaseAction):
     """Handles PDF download automation with pagination"""
 
+    RERUN_HINT = " (PDF yang sudah ada dilewati)"
+
     def __init__(self, tax_type, driver, browser_controller=None, masa_pajak_bulan=None, masa_pajak_tahun=None, mode="auto",
                  tanggal_faktur_dari=None, tanggal_faktur_sampai=None):
         """Initialize PDF download action"""

@@ -14,7 +14,7 @@ from typing import Callable, Optional
 
 from src.actions.base_action import BaseAction
 from src.actions.get_detail_data import CAPTURE_MISSING_MESSAGE
-from src.actions.invoice_filters import BULAN, InvoiceFilters
+from src.actions.invoice_filters import BULAN, DATE_FORMAT, InvoiceFilters
 from src.actions.invoice_list import (
     SESSION_EXPIRED_MESSAGE,
     STOPPED_MESSAGE,
@@ -104,6 +104,8 @@ def _unknown_warning(count: int) -> str:
 class UploadFakturAction(InvoiceListMixin, BaseAction):
     """Uploads the CREATED invoices of a Masa Pajak, or with preview=True only lists them."""
 
+    RERUN_HINT = " (faktur yang sudah ter-upload tidak dikirim lagi)"
+
     def __init__(
         self,
         tax_type,
@@ -143,8 +145,15 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
         """text without the signer password, for messages built from foreign exceptions."""
         return text.replace(self._password, "***") if self._password else text
 
-    def _masa(self) -> str:
-        return f"{self.invoice_filters.bulan} {self.invoice_filters.tahun}"
+    def _scope(self) -> str:
+        """'Masa Pajak <bulan> <tahun>', with the Tanggal Faktur range when that filter is on."""
+        filters = self.invoice_filters
+        scope = f"Masa Pajak {filters.bulan} {filters.tahun}"
+        if filters.tanggal_dari:
+            dari = filters.tanggal_dari.strftime(DATE_FORMAT)
+            sampai = filters.tanggal_sampai.strftime(DATE_FORMAT)
+            scope += f" dengan Tanggal Faktur {dari}" + ("" if dari == sampai else f" s.d. {sampai}")
+        return scope
 
     def _list_page(self, first, rows):
         return self.upload_api.fetch_page(first, rows, self._statuses)
@@ -196,12 +205,12 @@ class UploadFakturAction(InvoiceListMixin, BaseAction):
             return False
         records = [r for r in records if r.get("TaxInvoiceStatus") == CREATED]
         if not records:
-            self.update_progress(f"Tidak ada faktur CREATED pada Masa Pajak {self._masa()}", 100)
+            self.update_progress(f"Tidak ada faktur CREATED pada {self._scope()}", 100)
             return True
 
         if not self.preview:
             question = (
-                f"{len(records)} faktur CREATED Masa Pajak {self._masa()} akan di-upload dan ditandatangani "
+                f"{len(records)} faktur CREATED {self._scope()} akan di-upload dan ditandatangani "
                 f"atas nama akun {self.account_name}. Tindakan ini tidak bisa dibatalkan. Lanjutkan?"
             )
             self.update_progress("Menunggu konfirmasi upload...", 30)
