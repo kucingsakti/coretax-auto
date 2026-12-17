@@ -178,9 +178,9 @@ CAPTURED_SCRIPT = """
 AUTH_STAMP_SCRIPT = "return window.__coretaxAuth ? window.__coretaxAuth.stamp : 0;"
 
 # POST with the headers of CoreTax's latest request; done(xhr) when it ends.
-# CoreTax's request interceptor signs every POST body with X-DGT-CODE (an int32 hash of
-# the JSON text, key "Test", base64 little-endian); submit-list answers 401 when it does
-# not match the body, so the copied header is replaced by the hash of the body sent.
+# CoreTax's request interceptor adds X-DGT-CODE (an int32 hash of the JSON text, key "Test",
+# base64 little-endian) to every POST. The server did not check it on 2026-12-17, but the
+# copied header is replaced by the hash of the body sent so replays match CoreTax's own.
 _POST_JS = """
     var dgtCode = function (text) {
         var g = new Int32Array(1), key = 'Test';

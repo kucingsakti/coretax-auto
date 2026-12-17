@@ -174,3 +174,15 @@ Form akun di tab Settings mendapat kolom **"Kata Sandi Penanda Tangan"** (tersam
 - Nama fungsi dan skrip internal.
 - Bentuk persis pesan selain yang tertulis di atas.
 - Memastikan URL `validate-sign` dan kunci `vatStatus` dengan probe baca-saja sebelum menulis skripnya.
+
+
+## Pembaruan 2026-12-17: 401 pada submit-list
+
+Upload pertama di akun CAP berhenti di kelompok 1 karena `submit-list` menjawab 401, sehingga tidak ada faktur yang terkirim. Penyebabnya:
+- Interceptor HTTP CoreTax menambahkan `TaxpayerAggregateIdentifier` (wajib pajak yang diwakili) ke body setiap POST. Body `submit-list` dari aplikasi tidak membawanya.
+- Uji di akun UMI dengan `RecordIds: []` dan `SignParameter: null` (tidak ada faktur yang bisa ter-upload, tidak ada kata sandi yang dikirim):
+  - tanpa field itu, jawabannya 401;
+  - dengan field itu, jawabannya 400 dari logika aplikasi.
+- Perbaikan: `submit-list` membawa `TaxpayerAggregateIdentifier` dari request daftar yang tertangkap. Kalau id itu tidak ada, proses berhenti sebelum konfirmasi.
+- Interceptor yang sama menambahkan header `X-DGT-CODE` (hash body). Server tidak memeriksanya pada uji ini, tapi request yang dikirim ulang kini menghitungnya dari body-nya sendiri, sama seperti request CoreTax.
+- Pesan akhir menyebut alasan pengiriman berhenti.

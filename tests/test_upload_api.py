@@ -122,8 +122,9 @@ def test_default_list_page_uses_pdf_api():
     pdf_api.fetch_page.assert_called_once()
 
 
-# --- X-DGT-CODE: CoreTax's request interceptor signs every POST body with this hash, and
-# submit-list answers 401 when it does not match the body (seen live on 2026-12-17).
+# --- X-DGT-CODE: CoreTax's request interceptor adds this hash of the body to every POST.
+# TaxpayerAggregateIdentifier: the interceptor also adds it to the body; submit-list without
+# it answers 401 (seen live on 2026-12-17, with any X-DGT-CODE).
 
 import base64
 import json

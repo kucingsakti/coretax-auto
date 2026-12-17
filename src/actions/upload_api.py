@@ -92,7 +92,8 @@ VALIDATE_SIGN_SCRIPT = _POST_JS + """
 """
 
 # arguments: record ids, sign parameter, signed taxpayer id, represented taxpayer id
-# (TaxpayerAggregateIdentifier, which CoreTax's interceptor adds to every POST body).
+# (TaxpayerAggregateIdentifier, which CoreTax's interceptor adds to every POST body;
+# without it submit-list answers 401).
 # Returns {status, ok, message}; status 0 means no readable answer, status -1 that nothing
 # was sent because the page holds no VAT status or no taxpayer id was given.
 SUBMIT_SCRIPT = _POST_JS + """
