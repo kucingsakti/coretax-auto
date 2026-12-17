@@ -130,6 +130,10 @@ class InvoiceListMixin:
             raise _SessionExpired()
         return result
 
+    def _list_page(self, first, rows):
+        """One page of the filtered list; actions that change the request override this."""
+        return self.pdf_api.fetch_page(first, rows)
+
     def _fetch_all_records(self):
         """Every record of the filtered list, or None after reporting an error or a stop."""
         records, seen, repeated = [], set(), 0
@@ -139,7 +143,7 @@ class InvoiceListMixin:
                 self.update_progress(STOPPED_MESSAGE, 0)
                 return None
             page = self._with_auth_retry(
-                lambda: self.pdf_api.fetch_page(first, LIST_PAGE_ROWS),
+                lambda: self._list_page(first, LIST_PAGE_ROWS),
                 lambda result: result.get("status") == 401,
             )
             status = page.get("status")

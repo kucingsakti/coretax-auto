@@ -22,6 +22,8 @@ class ActionType(Enum):
     DOWNLOAD_XLSX = "Download XLSX (Excel Export)"
     CEK_NIK_NPWP = "Cek NIK NPWP"
     CEK_IMPORT_CORETAX = "Cek Import CoreTax"
+    UPLOAD_FAKTUR_PREVIEW = "Pratinjau Upload Faktur"
+    UPLOAD_FAKTUR = "Upload Faktur"
 
 
 class AppState(Enum):

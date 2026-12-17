@@ -9,6 +9,7 @@ from src.gui.widgets import (  # noqa: E402
     ACTION_LABELS,
     DATA_ACTIONS,
     DOWNLOAD_ACTIONS,
+    UPLOAD_ACTIONS,
     BrowserStatus,
     CollapsibleLog,
 )
@@ -25,8 +26,9 @@ def root(gui_app):
 
 
 def test_action_groups_cover_all_actions():
-    assert set(DOWNLOAD_ACTIONS) | set(DATA_ACTIONS) == EXTRACT_ACTIONS
+    assert set(DOWNLOAD_ACTIONS) | set(DATA_ACTIONS) | set(UPLOAD_ACTIONS) == EXTRACT_ACTIONS
     assert not set(DOWNLOAD_ACTIONS) & set(DATA_ACTIONS)
+    assert not (set(DOWNLOAD_ACTIONS) | set(DATA_ACTIONS)) & set(UPLOAD_ACTIONS)
     assert set(ACTION_LABELS) == EXTRACT_ACTIONS
 
 

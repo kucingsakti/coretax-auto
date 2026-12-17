@@ -23,6 +23,7 @@ from src.actions.get_data import GetDataAction
 from src.actions.get_detail_data import GetDetailDataAction
 from src.actions.invoice_filters import SEMUA, InvoiceFilters
 from src.actions.offline_bulk_rename_pdf import OfflineBulkRenamePDFAction
+from src.actions.upload_faktur import UploadFakturAction
 from src.core.browser_controller import BrowserController
 from src.core.config import ConfigSaveRefused, config, normalize_version_main
 from src.gui.notifications import ButtonConfig, NotificationManager
@@ -37,6 +38,7 @@ from src.gui.widgets import (
     COLOR_RED_HOVER,
     DATA_ACTIONS,
     DOWNLOAD_ACTIONS,
+    UPLOAD_ACTIONS,
     BrowserStatus,
     CollapsibleLog,
     make_action_bar,
@@ -367,6 +369,7 @@ class CoreTaxAutoGUI(ctk.CTk):
         for title, actions in (
             ("Download dokumen", DOWNLOAD_ACTIONS),
             ("Ambil data faktur", DATA_ACTIONS),
+            ("Upload faktur", UPLOAD_ACTIONS),
         ):
             column = ctk.CTkFrame(action_columns, fg_color="transparent")
             column.pack(side="left", fill="both", expand=True, anchor="n")
@@ -1454,6 +1457,14 @@ class CoreTaxAutoGUI(ctk.CTk):
         )
         self.password_entry.pack(anchor="w", pady=(0, 12))
 
+        ctk.CTkLabel(
+            form_frame, text="Kata Sandi Penanda Tangan", font=ctk.CTkFont(size=12)
+        ).pack(anchor="w", pady=(0, 5))
+        self.sign_pass_entry = ctk.CTkEntry(
+            form_frame, width=300, placeholder_text="Untuk Upload Faktur", show="*"
+        )
+        self.sign_pass_entry.pack(anchor="w", pady=(0, 12))
+
         # Auto submit login (global, not per account)
         self.auto_submit_login_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
@@ -1591,6 +1602,10 @@ class CoreTaxAutoGUI(ctk.CTk):
 
                 self.password_entry.delete(0, "end")
                 self.password_entry.insert(0, str(target_acc.get("password", "")))
+
+                sign_pass = target_acc.get("sign_pass")
+                self.sign_pass_entry.delete(0, "end")
+                self.sign_pass_entry.insert(0, "" if sign_pass is None else str(sign_pass))
         except Exception as e:
             log.error(f"Error loading account details: {e}")
 
@@ -1600,6 +1615,7 @@ class CoreTaxAutoGUI(ctk.CTk):
             current_account_name = self.account_menu.get()
             username = self.username_entry.get().strip()
             password = self.password_entry.get().strip()
+            sign_pass = self.sign_pass_entry.get()  # a password is kept exactly as typed
             version_main_raw = self.browser_version_main_entry.get().strip()
             if not version_main_raw:
                 version_main_value = None
@@ -1623,6 +1639,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                 if acc.get("name") == current_account_name:
                     acc["username"] = username
                     acc["password"] = password
+                    acc["sign_pass"] = sign_pass
                     updated = True
                 new_accounts.append(acc)
 
@@ -1633,6 +1650,7 @@ class CoreTaxAutoGUI(ctk.CTk):
                         "name": current_account_name,
                         "username": username,
                         "password": password,
+                        "sign_pass": sign_pass,
                     }
                 )
 
@@ -2357,6 +2375,17 @@ class CoreTaxAutoGUI(ctk.CTk):
             (a for a in ActionType if a.value == action_value), None
         )
 
+        if self.selected_action in UPLOAD_ACTIONS:
+            refusal = None
+            if self.selected_tax_type != TaxType.PAJAK_KELUARAN:
+                refusal = "Upload Faktur hanya untuk Pajak Keluaran"
+            elif not filters.bulan or not filters.tahun:
+                refusal = "Upload Faktur memerlukan Masa Pajak (bulan dan tahun)"
+            if refusal:
+                self.notifications.error(refusal)
+                self.add_log(f"ERROR: {refusal}")
+                return
+
         self.add_log(f"Memulai proses: {self.selected_action.value}")
         self.add_log(f"Tipe Pajak: {self.selected_tax_type.value}")
         self.add_log(self.invoice_filters.describe())
@@ -2494,6 +2523,24 @@ class CoreTaxAutoGUI(ctk.CTk):
                 mode=self.mode_var.get(),
             )
 
+        elif self.selected_action in UPLOAD_ACTIONS:
+            # The password of the account the browser logged in with, not the one Settings shows
+            account = self.browser_account or ""
+            target = next(
+                (a for a in config.get("coretax.accounts", []) if a.get("name") == account), {}
+            )
+            sign_pass = target.get("sign_pass")
+            return UploadFakturAction(
+                self.selected_tax_type,
+                page,
+                browser_controller=self.browser_controller,
+                **filter_kwargs,
+                preview=self.selected_action == ActionType.UPLOAD_FAKTUR_PREVIEW,
+                sign_password="" if sign_pass is None else str(sign_pass),
+                account_name=account,
+                confirm=self._confirm_from_worker,
+            )
+
         elif self.selected_action == ActionType.DOWNLOAD_XML_MONITORING:
             return DownloadXMLMonitoringAction(
                 self.selected_tax_type,
@@ -2504,6 +2551,34 @@ class CoreTaxAutoGUI(ctk.CTk):
             )
 
         return None
+
+    def _confirm_from_worker(self, message: str) -> bool:
+        """Ask Ya/Tidak on the UI thread from a worker thread; False after Stop. Defaults to Tidak."""
+        if self.stop_process_requested:
+            return False
+        answer = {"yes": False}
+        done = threading.Event()
+
+        def ask():
+            try:
+                # The browser is usually in front: bring the app up so the dialog is seen
+                self.deiconify()
+                self.lift()
+                self.focus_force()
+                answer["yes"] = bool(
+                    messagebox.askyesno(
+                        "Konfirmasi Upload Faktur", message,
+                        icon="warning", default="no", parent=self,
+                    )
+                )
+            finally:
+                done.set()
+
+        self.run_on_ui(ask)
+        while not done.wait(0.2):
+            if self.stop_process_requested:
+                return False
+        return answer["yes"] and not self.stop_process_requested
 
     def update_progress(self, message: str, percentage: int, add_to_log: bool = True):
         """Update progress bar and label
