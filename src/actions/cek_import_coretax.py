@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from src.actions.base_action import BaseAction
 from src.actions.einvoice_nav import open_einvoice_dashboard, open_einvoice_page, page_for
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
+from src.actions.table_dom import TABLE_JS
 from src.models.enums import TaxType
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
@@ -235,8 +236,8 @@ class CekImportCoreTaxAction(BaseAction):
 
     def _scan_table_rows(self):
         """Scan table rows using JS"""
-        script = """
-            var headers = Array.from(document.querySelectorAll('table thead th')).map(h => h.textContent.trim().toLowerCase());
+        script = TABLE_JS + """
+            var headers = headerTexts(document).map(h => h.toLowerCase());
             var referensiIdx = headers.findIndex(h => h.includes('referensi'));
             var tanggalIdx = headers.findIndex(h => h.includes('tanggal faktur'));
             var npwpLawanIdx = headers.findIndex(h => h.includes('npwp')); 
@@ -249,10 +250,10 @@ class CekImportCoreTaxAction(BaseAction):
                 var cells = row.querySelectorAll('td');
                 if (cells.length > 0) {
                     data.push({
-                        referensi: referensiIdx !== -1 && cells[referensiIdx] ? cells[referensiIdx].textContent.trim() : '',
-                        tanggal: tanggalIdx !== -1 && cells[tanggalIdx] ? cells[tanggalIdx].textContent.trim() : '',
-                        nomor_faktur: fakturIdx !== -1 && cells[fakturIdx] ? cells[fakturIdx].textContent.trim() : '',
-                        nama_lawan: namaLawanIdx !== -1 && cells[namaLawanIdx] ? cells[namaLawanIdx].textContent.trim() : '',
+                        referensi: referensiIdx !== -1 && cells[referensiIdx] ? cellText(cells[referensiIdx]) : '',
+                        tanggal: tanggalIdx !== -1 && cells[tanggalIdx] ? cellText(cells[tanggalIdx]) : '',
+                        nomor_faktur: fakturIdx !== -1 && cells[fakturIdx] ? cellText(cells[fakturIdx]) : '',
+                        nama_lawan: namaLawanIdx !== -1 && cells[namaLawanIdx] ? cellText(cells[namaLawanIdx]) : '',
                     });
                 }
             });

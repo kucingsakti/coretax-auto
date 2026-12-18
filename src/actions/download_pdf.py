@@ -34,6 +34,7 @@ from src.actions.pdf_api import (
     pdf_target,
     sanitize_part,
 )
+from src.actions.table_dom import ROW_PDF_BUTTON, TABLE_JS
 from src.utils.data_handler import DataHandler
 from src.models.enums import TaxType
 from src.utils.download_watch import (
@@ -384,18 +385,18 @@ class DownloadPDFAction(InvoiceListMixin, BaseAction):
         """Inject JS to listen for clicks on download buttons"""
         nama_col, faktur_col = self._get_column_headers()
         
-        script = f"""
+        script = TABLE_JS + f"""
             if (window._clickListenerInjected) return;
             
             document.addEventListener('click', function(e) {{
                 var target = e.target;
                 // Check directly clicked element or its parents (for icons inside buttons)
-                var btn = target.closest('[id="DownloadButton"], button[title*="Download"], button[title*="Unduh"], a[href*=".pdf"]');
+                var btn = target.closest('{ROW_PDF_BUTTON}');
                 
                 if (btn) {{
                     var row = btn.closest('tr');
                     if (row) {{
-                        var headers = Array.from(document.querySelectorAll('table thead th')).map(h => h.textContent.trim().toLowerCase());
+                        var headers = headerTexts(row.closest('table').parentNode).map(h => h.toLowerCase());
                         var referensiIdx = headers.findIndex(h => h.includes('referensi'));
                         var tanggalIdx = headers.findIndex(h => h.includes('tanggal faktur'));
                         
@@ -404,10 +405,10 @@ class DownloadPDFAction(InvoiceListMixin, BaseAction):
                         var nomerFakturIdx = headers.findIndex(h => h.includes('{faktur_col}'));
                         
                         var cells = row.querySelectorAll('td');
-                        var referensi = referensiIdx !== -1 && cells[referensiIdx] ? cells[referensiIdx].textContent.trim() : 'unknown';
-                        var tanggal = tanggalIdx !== -1 && cells[tanggalIdx] ? cells[tanggalIdx].textContent.trim() : 'unknown';
-                        var namaVal = namaIdx !== -1 && cells[namaIdx] ? cells[namaIdx].textContent.trim() : 'unknown';
-                        var nomerFakturVal = nomerFakturIdx !== -1 && cells[nomerFakturIdx] ? cells[nomerFakturIdx].textContent.trim() : 'unknown';
+                        var referensi = referensiIdx !== -1 && cells[referensiIdx] ? cellText(cells[referensiIdx]) : 'unknown';
+                        var tanggal = tanggalIdx !== -1 && cells[tanggalIdx] ? cellText(cells[tanggalIdx]) : 'unknown';
+                        var namaVal = namaIdx !== -1 && cells[namaIdx] ? cellText(cells[namaIdx]) : 'unknown';
+                        var nomerFakturVal = nomerFakturIdx !== -1 && cells[nomerFakturIdx] ? cellText(cells[nomerFakturIdx]) : 'unknown';
                         
                         (window._clickQueue = window._clickQueue || []).push({{
                             referensi: referensi,
@@ -453,6 +454,8 @@ class DownloadPDFAction(InvoiceListMixin, BaseAction):
             tgl_match = re.search(r'(?:tanggal[\s_]*faktur(?:[\s_]*pajak)?[\s_]*)(.*)', tanggal, re.IGNORECASE)
             if tgl_match:
                 tanggal = tgl_match.group(1)
+            # Since 2026-12-18 the table shows dd/mm/yyyy; file names keep dd-mm-yyyy
+            tanggal = re.sub(r"^(\d{2})/(\d{2})/(\d{4})$", r"\1-\2-\3", tanggal.strip())
             
             # Remove prefixes if present in nama_lawan_transaksi (case insensitive)
             nama_match = re.search(r'(?:nama[\s_]*pembeli[\s_]*)(.*)', nama_lawan_transaksi, re.IGNORECASE)
@@ -587,8 +590,8 @@ class DownloadPDFAction(InvoiceListMixin, BaseAction):
         """
         nama_col, faktur_col = self._get_column_headers()
         
-        script = f"""
-            var headers = Array.from(document.querySelectorAll('table thead th')).map(h => h.textContent.trim().toLowerCase());
+        script = TABLE_JS + f"""
+            var headers = headerTexts(document).map(h => h.toLowerCase());
             var referensiIdx = headers.findIndex(h => h.includes('referensi'));
             var tanggalIdx = headers.findIndex(h => h.includes('tanggal faktur'));
             var namaIdx = headers.findIndex(h => h.includes('{nama_col}'));
@@ -600,15 +603,15 @@ class DownloadPDFAction(InvoiceListMixin, BaseAction):
                 var cells = row.querySelectorAll('td');
                 if (cells.length === 0) return;
                 
-                var btn = row.querySelector('[id="DownloadButton"], button[title*="Download"], button[title*="Unduh"], a[href*=".pdf"]');
+                var btn = row.querySelector('{ROW_PDF_BUTTON}');
                 
                 tableData.push({{
                     index: index,
                     hasButton: !!btn,
-                    referensi: referensiIdx !== -1 && cells[referensiIdx] ? cells[referensiIdx].textContent.trim() : 'unknown',
-                    tanggal: tanggalIdx !== -1 && cells[tanggalIdx] ? cells[tanggalIdx].textContent.trim() : 'unknown',
-                    nama_lawan_transaksi: namaIdx !== -1 && cells[namaIdx] ? cells[namaIdx].textContent.trim() : 'unknown',
-                    nomor_faktur_pajak: nomerFakturIdx !== -1 && cells[nomerFakturIdx] ? cells[nomerFakturIdx].textContent.trim() : 'unknown'
+                    referensi: referensiIdx !== -1 && cells[referensiIdx] ? cellText(cells[referensiIdx]) : 'unknown',
+                    tanggal: tanggalIdx !== -1 && cells[tanggalIdx] ? cellText(cells[tanggalIdx]) : 'unknown',
+                    nama_lawan_transaksi: namaIdx !== -1 && cells[namaIdx] ? cellText(cells[namaIdx]) : 'unknown',
+                    nomor_faktur_pajak: nomerFakturIdx !== -1 && cells[nomerFakturIdx] ? cellText(cells[nomerFakturIdx]) : 'unknown'
                 }});
             }});
             return tableData;
@@ -720,21 +723,7 @@ class DownloadPDFAction(InvoiceListMixin, BaseAction):
     def find_download_button_in_row(self, row):
         """Find download button within a table row"""
         try:
-            try:
-                button = row.find_element(By.CSS_SELECTOR, '[id="DownloadButton"]')
-                if button: return button
-            except NoSuchElementException: pass
-
-            fallback_selectors = [
-                'button[id="DownloadButton"]',
-                '#DownloadButton',
-                'button[title*="Download"]',
-                'button[title*="Unduh"]',
-                'button[aria-label*="Download"]',
-                'a[href*=".pdf"]',
-            ]
-
-            for selector in fallback_selectors:
+            for selector in ROW_PDF_BUTTON.split(", ") + ['button[aria-label*="Download"]']:
                 try:
                     button = row.find_element(By.CSS_SELECTOR, selector)
                     if button: return button

@@ -229,6 +229,14 @@ def test_rename_file_moves_into_type_and_date_folder(pdf_action, tmp_path):
     assert out.exists() and not src.exists()
 
 
+def test_rename_file_takes_the_new_slash_date(pdf_action, tmp_path):
+    """Since 2026-12-18 the table shows Tanggal Faktur as dd/mm/yyyy."""
+    src = tmp_path / "x.pdf"
+    src.write_bytes(b"%PDF")
+    out = pdf_action._rename_file(src, "REF", "11/12/2026", "N", "F")
+    assert out == tmp_path / "pajak_keluaran" / "2026-12-11" / "pk-REF-11-12-2026-N-F.pdf"
+
+
 def test_rename_file_unreadable_date_goes_to_tanpa_tanggal(pdf_action, tmp_path):
     src = tmp_path / "x.pdf"
     src.write_bytes(b"%PDF")

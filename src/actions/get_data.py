@@ -8,6 +8,7 @@ from selenium.webdriver.common.by import By
 
 from src.actions.base_action import BaseAction
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
+from src.actions.table_dom import TABLE_JS
 from src.core.config import config
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
@@ -264,6 +265,7 @@ class GetDataAction(BaseAction):
                         try:
                             # Look for refresh/search button
                             refresh_selectors = [
+                                'button[title="Muat ulang"]',
                                 'button[icon*="pi-refresh"]',
                                 'button[aria-label*="search"]',
                                 "button.pi-refresh",
@@ -840,9 +842,10 @@ class GetDataAction(BaseAction):
         """
         try:
             # Get table headers using JavaScript
+            # The first header row only: since 2026-12-18 a second row holds column filters
             headers_script = f"""
                 var headers = [];
-                var headerCells = document.querySelectorAll('{table_selector} thead th');
+                var headerCells = document.querySelectorAll('{table_selector} thead tr:first-child th');
                 if (headerCells.length === 0) {{
                     headerCells = document.querySelectorAll('{table_selector} tr:first-child td');
                 }}
@@ -862,7 +865,8 @@ class GetDataAction(BaseAction):
             log.info(f"Found {len(headers)} columns: {headers}")
 
             # Get table rows using JavaScript
-            rows_script = f"""
+            # Cells past the headers (the hidden card expander) are skipped
+            rows_script = TABLE_JS + f"""
                 var rows = [];
                 var tableRows = document.querySelectorAll('{table_selector} tbody tr');
                 var headers = arguments[0];
@@ -871,8 +875,8 @@ class GetDataAction(BaseAction):
                     var cells = row.querySelectorAll('td');
                     var rowData = {{}};
                     cells.forEach(function(cell, index) {{
-                        var header = headers[index] || 'Column_' + (index + 1);
-                        rowData[header] = cell.textContent.trim();
+                        if (index >= headers.length) {{ return; }}
+                        rowData[headers[index]] = cellText(cell);
                     }});
                     rows.push(rowData);
                 }});
