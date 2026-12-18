@@ -279,13 +279,16 @@ class DownloadXMLMonitoringAction(BaseAction):
             self.update_progress("Menerapkan filter status...", 25)
             if not self._wait_script(OPEN_XML_FILTER_SCRIPT):
                 log.error("Filter panel of XML Monitoring did not open")
+                self.update_progress("ERROR: Panel Filter XML Monitoring tidak terbuka", 0)
                 return False
             if not self.driver.execute_script(SET_XML_STATUS_SCRIPT, XML_STATUS):
                 log.error("Status field not found in the XML Monitoring filter")
+                self.update_progress("ERROR: Filter Status tidak ditemukan di XML Monitoring", 0)
                 return False
             time.sleep(0.3)
             if not self.driver.execute_script(APPLY_FILTER_PANEL_SCRIPT):
                 log.error("Terapkan Filter button not found")
+                self.update_progress("ERROR: Tombol Terapkan Filter tidak ditemukan", 0)
                 return False
 
             # Random delay 1-3 seconds
@@ -294,6 +297,7 @@ class DownloadXMLMonitoringAction(BaseAction):
             return True
         except Exception as e:
             log.error(f"Error applying status filter: {e}")
+            self.update_progress(f"ERROR: Gagal menerapkan filter status: {e}", 0)
             return False
 
     def navigate_next_page(self) -> bool:
@@ -513,39 +517,26 @@ class DownloadXMLMonitoringAction(BaseAction):
             return False
 
     def _wait_for_view_button_click(self, timeout=120):
-        """Wait for user to click button with id='ViewButton'"""
+        """Wait for the user to click "Lihat" on a row: the Detail Pesan dialog opens.
+
+        The old #ViewButton is gone since 2026-12-18; looking it up blocked on
+        the driver's 10 s implicit wait at every poll.
+        """
         try:
             start_time = time.time()
             while time.time() - start_time < timeout:
                 if self.is_stop_requested():
                     return False
-
                 if self._is_message_detail_panel_open():
+                    self.update_progress("Klik Lihat terdeteksi", 55)
                     return True
-
-                try:
-                    view_btn = self.driver.find_element(By.ID, "ViewButton")
-                    if not view_btn.is_displayed():
-                        time.sleep(1)
-                        continue
-
-                    aria_disabled = view_btn.get_attribute("aria-disabled")
-                    class_name = view_btn.get_attribute("class") or ""
-
-                    if aria_disabled == "true" or "p-disabled" in class_name:
-                        self.update_progress("Klik View terdeteksi", 55)
-                        return True
-                except NoSuchElementException:
-                    if self._is_message_detail_panel_open():
-                        return True
-
                 time.sleep(1)
 
-            log.error("Timeout menunggu klik View")
+            log.error("Timeout menunggu klik Lihat")
             return False
 
         except Exception as e:
-            log.error(f"Error waiting for View button click: {e}")
+            log.error(f"Error waiting for Lihat click: {e}")
             return False
 
     def _download_excel_from_modal(self):

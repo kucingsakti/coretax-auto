@@ -245,3 +245,25 @@ def test_close_modal_clicks_tutup_in_the_detail_panel(bare):
     assert a._close_modal() is True
     tutup.click.assert_called_once_with()
     assert panel.find_elements.call_args.args[1] == mod.CLOSE_BUTTON
+
+
+@pytest.mark.parametrize("answers", [
+    {mod.OPEN_XML_FILTER_SCRIPT: False},
+    {mod.OPEN_XML_FILTER_SCRIPT: True, mod.SET_XML_STATUS_SCRIPT: False},
+    {mod.OPEN_XML_FILTER_SCRIPT: True, mod.SET_XML_STATUS_SCRIPT: True, mod.APPLY_FILTER_PANEL_SCRIPT: False},
+])
+def test_status_filter_failure_tells_the_user(bare, answers):
+    a = bare(answers)
+    messages = []
+    a.set_progress_callback(lambda m, p=0: messages.append(m))
+    assert a._apply_status_filter() is False
+    assert messages[-1].startswith("ERROR: ")
+
+
+def test_view_wait_only_watches_the_detail_panel(bare):
+    # The old #ViewButton is gone; looking it up blocked ~10 s per poll on the
+    # driver's implicit wait. ScriptDriver has no find_element, so a lookup fails.
+    a = bare({})
+    opened = iter([False, False, True])
+    a._is_message_detail_panel_open = lambda: next(opened)
+    assert a._wait_for_view_button_click(timeout=5) is True
