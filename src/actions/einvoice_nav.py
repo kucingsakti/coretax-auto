@@ -7,7 +7,9 @@ so from anywhere outside e-Faktur the dashboard is opened by its URL.
 Since 2026-12-18 the e-Faktur sidebar links are `a.tw-sidebar-link` inside
 `div.tw-sidebar-section-items-inner`, no longer inside an `li` (checked live).
 The links keep their hrefs, so they are found by the end of the href and the
-link itself is clicked.
+link itself is clicked. The class is part of the selector: a hidden
+"Akses langsung" dropdown link with the dashboard href comes earlier in the
+page, and clicking it fails with "element not interactable" (seen live).
 """
 from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
@@ -28,7 +30,7 @@ EINVOICE_PAGES = {
 
 def sidebar_link_selector(page: str) -> str:
     """CSS selector of the e-Faktur sidebar link to `page` (e.g. "output-tax")."""
-    return f'a[href$="{EINVOICE_BASE}{page}"]'
+    return f'a.tw-sidebar-link[href$="{EINVOICE_BASE}{page}"]'
 
 
 DASHBOARD_LINK = sidebar_link_selector("e-invoice-dashboard")

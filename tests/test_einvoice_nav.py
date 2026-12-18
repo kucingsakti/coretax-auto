@@ -56,7 +56,9 @@ def test_failed_navigation_raises():
 
 
 def test_sidebar_link_selector_matches_the_href_end():
-    assert sidebar_link_selector("output-tax") == 'a[href$="/e-invoice-portal/id-ID/output-tax"]'
+    # Only sidebar links: a hidden "Akses langsung" dropdown link with the same
+    # dashboard href comes earlier in the page (seen live 2026-12-18).
+    assert sidebar_link_selector("output-tax") == 'a.tw-sidebar-link[href$="/e-invoice-portal/id-ID/output-tax"]'
     assert DASHBOARD_LINK == sidebar_link_selector("e-invoice-dashboard")
 
 
@@ -109,7 +111,7 @@ def test_open_page_clicks_its_sidebar_link():
 
     open_einvoice_page(driver, "input-return", click=clicked.append)
 
-    assert driver.find_element.call_args.args[1] == 'a[href$="/e-invoice-portal/id-ID/input-return"]'
+    assert driver.find_element.call_args.args[1] == 'a.tw-sidebar-link[href$="/e-invoice-portal/id-ID/input-return"]'
     assert clicked == [link]
 
 

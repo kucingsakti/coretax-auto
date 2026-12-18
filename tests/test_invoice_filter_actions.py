@@ -141,7 +141,7 @@ def test_navigate_clicks_the_sidebar_link_of_the_tax_type(action_setup, tax_type
     assert a._navigate_and_filter() is True
 
     selectors = [c.args[1] for c in a.driver.find_element.call_args_list]
-    assert f'a[href$="/e-invoice-portal/id-ID/{page}"]' in selectors
+    assert f'a.tw-sidebar-link[href$="/e-invoice-portal/id-ID/{page}"]' in selectors
     link.click.assert_called_once_with()
     link.find_element.assert_not_called()
 
@@ -163,7 +163,7 @@ def test_cek_import_clicks_the_sidebar_link_and_applies_filters(monkeypatch):
     assert a._navigate_and_filter() is True
 
     selectors = [c.args[1] for c in a.driver.find_element.call_args_list]
-    assert 'a[href$="/e-invoice-portal/id-ID/input-tax"]' in selectors
+    assert 'a.tw-sidebar-link[href$="/e-invoice-portal/id-ID/input-tax"]' in selectors
     link.click.assert_called_once_with()
     apply.assert_called_once_with(a.driver, InvoiceFilters("November", "2026"))
 
