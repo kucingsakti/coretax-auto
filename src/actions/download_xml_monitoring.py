@@ -12,16 +12,106 @@ from selenium.common.exceptions import (
     TimeoutException,
 )
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 
 from src.actions.base_action import BaseAction
 from src.actions.einvoice_nav import open_einvoice_dashboard, open_einvoice_page, page_for
-from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
+from src.actions.invoice_filters import (
+    APPLY_FILTER_PANEL_SCRIPT,
+    InvoiceFilterError,
+    InvoiceFilters,
+    apply_invoice_filters,
+)
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
 from src.utils.download_watch import list_completed_files, wait_for_new_file
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
+
+# --- The XML Monitoring dialog (CoreTax UI of 2026-12-18) ----------------------
+# "Monitoring" is a menu (XML, Submit by Period, ...). "XML" opens a dialog whose
+# p-panel header is "XML Monitoring", with its own Filter panel (Status is a text
+# field), a "Lihat" button per row that opens a "Detail Pesan" dialog with an
+# Excel export and a "Tutup" button, and its own paginator.
+
+XML_STEP_TIMEOUT = 5.0  # seconds to wait for a menu item or the dialog
+XML_STATUS = "VALIDATING FAILED"
+DETAIL_HEADERS = ["detail pesan", "message detail"]
+EXCEL_BUTTON = 'button[title="Ekspor ke Excel"]'
+CLOSE_BUTTON = 'button[label="Tutup"]'
+
+_XML_DIALOG_JS = """
+    var xmlDialog = function () {
+        var dialogs = document.querySelectorAll('.p-dialog');
+        for (var i = 0; i < dialogs.length; i++) {
+            var header = dialogs[i].querySelector('.p-panel-header');
+            if (dialogs[i].offsetParent && header && header.textContent.indexOf('XML Monitoring') !== -1) {
+                return dialogs[i];
+            }
+        }
+        return null;
+    };
+"""
+
+# The list's "Monitoring" button (not one inside a dialog); false without it
+OPEN_MONITORING_MENU_SCRIPT = """
+    var buttons = document.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) {
+        var b = buttons[i];
+        if (b.offsetParent && !b.closest('.p-dialog') && b.textContent.trim() === 'Monitoring') {
+            b.click();
+            return true;
+        }
+    }
+    return false;
+"""
+
+CLICK_XML_MENU_ITEM_SCRIPT = """
+    var items = document.querySelectorAll('.p-menu .p-menuitem-link');
+    for (var i = 0; i < items.length; i++) {
+        if (items[i].offsetParent && items[i].textContent.trim() === 'XML') { items[i].click(); return true; }
+    }
+    return false;
+"""
+
+XML_DIALOG_OPEN_SCRIPT = _XML_DIALOG_JS + "return !!xmlDialog();"
+
+# Opens the dialog's filter panel; true once it is open. The button toggles the
+# panel, so it is clicked at most once every 3 seconds while the panel renders.
+OPEN_XML_FILTER_SCRIPT = _XML_DIALOG_JS + """
+    if (document.querySelector('nui-grid-filter-panel .np')) { return true; }
+    var dialog = xmlDialog();
+    var button = dialog && dialog.querySelector('button[title="Filter"]');
+    if (!button || Date.now() - (window.__coretaxXmlFilterClick || 0) < 3000) { return false; }
+    window.__coretaxXmlFilterClick = Date.now();
+    button.click();
+    return false;
+"""
+
+# arguments[0]: the status text for the panel's Status field; false without the field
+SET_XML_STATUS_SCRIPT = """
+    var fields = document.querySelectorAll('nui-grid-filter-panel .np-fld');
+    for (var i = 0; i < fields.length; i++) {
+        var label = fields[i].querySelector('label');
+        if (label && label.textContent.trim() === 'Status') {
+            var input = fields[i].querySelector('input.p-inputtext');
+            if (!input) { return false; }
+            input.value = arguments[0];
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+            return true;
+        }
+    }
+    return false;
+"""
+
+# Next page of the dialog's list: true when clicked, false on the last page, null without the dialog
+XML_NEXT_PAGE_SCRIPT = _XML_DIALOG_JS + """
+    var dialog = xmlDialog();
+    if (!dialog) { return null; }
+    var next = dialog.querySelector('.p-paginator-next');
+    if (!next || next.disabled || next.classList.contains('p-disabled')) { return false; }
+    next.click();
+    return true;
+"""
 
 
 class DownloadXMLMonitoringAction(BaseAction):
@@ -149,130 +239,77 @@ class DownloadXMLMonitoringAction(BaseAction):
             log.error(f"Navigation/Filter failed: {e}")
             return False
 
+    def _wait_script(self, script, *args, timeout=None):
+        """Run script until it returns a truthy value or the timeout passes; return the last result."""
+        deadline = time.monotonic() + (XML_STEP_TIMEOUT if timeout is None else timeout)
+        while True:
+            result = self.driver.execute_script(script, *args)
+            if result or time.monotonic() >= deadline:
+                return result
+            time.sleep(0.5)
+
     def _click_xml_monitoring_button(self):
-        """Find and click XML Monitoring button"""
+        """Open Monitoring > XML, the XML Monitoring dialog"""
         try:
             self.update_progress("Mencari tombol XML Monitoring...", 15)
-            
-            # Look for button with id="XmlMonitoringButton"
-            xml_monitoring_btn = self.driver.find_element(By.ID, "XmlMonitoringButton")
-            xml_monitoring_btn.click()
-            
+            if not self._wait_script(OPEN_MONITORING_MENU_SCRIPT):
+                log.error("Monitoring button not found")
+                self.update_progress("ERROR: Tombol Monitoring tidak ditemukan", 0)
+                return False
+            if not self._wait_script(CLICK_XML_MENU_ITEM_SCRIPT):
+                log.error("Monitoring > XML menu item not found")
+                self.update_progress("ERROR: Menu Monitoring > XML tidak ditemukan", 0)
+                return False
+            if not self._wait_script(XML_DIALOG_OPEN_SCRIPT):
+                log.error("XML Monitoring dialog did not open")
+                self.update_progress("ERROR: Jendela XML Monitoring tidak terbuka", 0)
+                return False
+
             # Random delay 1-3 seconds
-            delay = random.uniform(1, 3)
-            time.sleep(delay)
-            
+            time.sleep(random.uniform(1, 3))
             self.update_progress("Tombol XML Monitoring berhasil diklik", 20)
             return True
-            
-        except NoSuchElementException:
-            log.error("XML Monitoring button not found")
-            self.update_progress("ERROR: Tombol XML Monitoring tidak ditemukan", 0)
-            return False
         except Exception as e:
             log.error(f"Error clicking XML Monitoring button: {e}")
             return False
 
     def _apply_status_filter(self):
-        """Apply status filter to VALIDATING FAILED"""
+        """Filter the XML Monitoring list to Status VALIDATING FAILED"""
         try:
             self.update_progress("Menerapkan filter status...", 25)
-            
-            # Find filterStatus component
-            filter_component = self.driver.find_element(By.ID, "filterStatus")
-            
-            # Find nested input (3 levels deep as specified)
-            input_field = self._find_nested_input(filter_component)
-            if input_field:
-                input_field.clear()
-                input_field.send_keys("VALIDATING FAILED")
-                input_field.send_keys(Keys.ENTER)
-                
-                # Random delay 1-3 seconds
-                delay = random.uniform(1, 3)
-                time.sleep(delay)
-                
-                self.update_progress("Filter status berhasil diterapkan", 30)
-                return True
-            else:
-                log.error("Could not find nested input in filterStatus")
+            if not self._wait_script(OPEN_XML_FILTER_SCRIPT):
+                log.error("Filter panel of XML Monitoring did not open")
                 return False
-                
-        except NoSuchElementException:
-            log.error("filterStatus component not found")
-            return False
+            if not self.driver.execute_script(SET_XML_STATUS_SCRIPT, XML_STATUS):
+                log.error("Status field not found in the XML Monitoring filter")
+                return False
+            time.sleep(0.3)
+            if not self.driver.execute_script(APPLY_FILTER_PANEL_SCRIPT):
+                log.error("Terapkan Filter button not found")
+                return False
+
+            # Random delay 1-3 seconds
+            time.sleep(random.uniform(1, 3))
+            self.update_progress("Filter status berhasil diterapkan", 30)
+            return True
         except Exception as e:
             log.error(f"Error applying status filter: {e}")
             return False
 
-    def _find_nested_input(self, parent_element, max_depth=3):
-        """Find input element nested up to 3 levels deep"""
+    def navigate_next_page(self) -> bool:
+        """Next page of the XML Monitoring dialog's list; the page behind it otherwise."""
         try:
-            # Strategy 1: Try multiple CSS selectors first
-            selectors = [
-                "input",  # Direct child
-                "div input",  # 1 level deep
-                "div div input",  # 2 levels deep  
-                "div div div input",  # 3 levels deep
-                "input[type='text']",
-                "input[type='search']",
-                "textarea",  # Sometimes it's a textarea
-                ".p-inputtext",  # PrimeNG input
-                "p-inputtext input",  # PrimeNG wrapper
-            ]
-            
-            for selector in selectors:
-                try:
-                    input_elem = parent_element.find_element(By.CSS_SELECTOR, selector)
-                    if input_elem.is_displayed() and input_elem.is_enabled():
-                        return input_elem
-                except NoSuchElementException:
-                    continue
-            
-            # Strategy 2: Use JavaScript to find nested input
-            script = """
-                var parent = arguments[0];
-                var inputs = parent.querySelectorAll('input, textarea');
-                for (var i = 0; i < inputs.length; i++) {
-                    if (inputs[i].offsetParent !== null) { // is visible
-                        return inputs[i];
-                    }
-                }
-                return null;
-            """
-            try:
-                nested_input = self.driver.execute_script(script, parent_element)
-                if nested_input:
-                    return nested_input
-            except Exception:
-                pass
-            
-            # Strategy 3: Try to find by traversing DOM manually
-            def traverse_find(element, depth=0):
-                if depth > max_depth:
-                    return None
-                
-                try:
-                    # Check if current element is input
-                    if element.tag_name.lower() in ['input', 'textarea']:
-                        return element
-                    
-                    # Traverse children
-                    children = element.find_elements(By.CSS_SELECTOR, "*")
-                    for child in children:
-                        result = traverse_find(child, depth + 1)
-                        if result:
-                            return result
-                except:
-                    pass
-                
-                return None
-            
-            return traverse_find(parent_element)
-            
+            moved = self.driver.execute_script(XML_NEXT_PAGE_SCRIPT)
         except Exception as e:
-            log.error(f"Error finding nested input: {e}")
-            return None
+            log.error(f"Error clicking next page: {e}")
+            return False
+        if moved is None:
+            return super().navigate_next_page()
+        if moved:
+            log.info("Clicked next page button")
+        else:
+            log.info("Next button is disabled, reached last page")
+        return bool(moved)
 
     def _process_xml_monitoring_pages(self):
         """Process multiple pages for XML monitoring.
@@ -516,15 +553,14 @@ class DownloadXMLMonitoringAction(BaseAction):
         try:
             self.update_progress("Mencari tombol export Excel...", 65)
 
-            modal_panel = self._find_visible_panel(
-                header_contains=["message detail", "xml monitoring"]
-            )
+            modal_panel = self._find_visible_panel(header_contains=DETAIL_HEADERS)
             if not modal_panel:
                 log.error("Modal p-panel tidak ditemukan")
                 return False
             
             # Look for Excel export button with icon="pi pi-file-excel"
             excel_btn_selectors = [
+                EXCEL_BUTTON,
                 'button[icon="pi pi-file-excel"]',
                 'span.pi.pi-file-excel',
                 'button:has(span.pi.pi-file-excel)',
@@ -641,32 +677,24 @@ class DownloadXMLMonitoringAction(BaseAction):
 
     def _is_message_detail_panel_open(self) -> bool:
         """Check if Message Detail panel is visible."""
-        return self._find_visible_panel(header_contains="message detail") is not None
+        return self._find_visible_panel(header_contains=DETAIL_HEADERS) is not None
 
     def _is_xml_monitoring_panel_open(self) -> bool:
         """Check if XML Monitoring panel is visible."""
         return self._find_visible_panel(header_contains="xml monitoring") is not None
 
     def _close_modal(self):
-        """Close modal if still open"""
+        """Close the Detail Pesan dialog with its Tutup button"""
         try:
-            # Try to find close button in modal
-            close_selectors = [
-                'button[icon="pi pi-times"]',
-                '.p-dialog-header-close',
-                'button.p-dialog-header-close',
-            ]
-            
-            for selector in close_selectors:
-                try:
-                    close_btn = self.driver.find_element(By.CSS_SELECTOR, selector)
-                    close_btn.click()
-                    time.sleep(0.5)
-                    return True
-                except NoSuchElementException:
-                    continue
-                    
-            return False
+            panel = self._find_visible_panel(header_contains=DETAIL_HEADERS)
+            if panel is None:
+                return False
+            buttons = panel.find_elements(By.CSS_SELECTOR, CLOSE_BUTTON)
+            if not buttons:
+                return False
+            buttons[0].click()
+            time.sleep(0.5)
+            return True
         except Exception as e:
             log.error(f"Error closing modal: {e}")
             return False

@@ -299,6 +299,7 @@ class DownloadXLSXAction(BaseAction):
     def _find_export_button(self):
         """Find the Excel export button"""
         selectors = [
+            'button[title="Ekspor ke Excel"]',  # since 2026-12-18
             'button[icon="pi pi-file-excel"]',
             "button.p-button-icon-only:has(span.pi.pi-file-excel)",
             ".pi-file-excel",

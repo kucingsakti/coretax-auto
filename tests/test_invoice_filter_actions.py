@@ -184,3 +184,15 @@ def test_cek_import_filter_error_aborts(monkeypatch):
 
     assert a._navigate_and_filter() is False
     assert messages[-1] == "ERROR: Gagal menerapkan filter: x"
+
+
+def test_xlsx_export_button_is_the_new_excel_button():
+    """Since 2026-12-18 the list's Excel export is button[title="Ekspor ke Excel"]."""
+    a = xlsx_mod.DownloadXLSXAction(TaxType.PAJAK_KELUARAN, MagicMock(), MagicMock())
+    button = MagicMock(tag_name="button")
+    button.is_displayed.return_value = True
+    button.is_enabled.return_value = True
+    button.get_attribute.return_value = "ng-btn ng-btn--icon ng-btn--excel"
+    a.driver.find_elements.side_effect = lambda by, sel: [button] if sel == 'button[title="Ekspor ke Excel"]' else []
+
+    assert a._find_export_button() is button
