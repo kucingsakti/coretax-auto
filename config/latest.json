@@ -1,7 +1,7 @@
 {
-  "version": "1.0.31",
-  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.31.zip",
-  "release_date": "2026-12-17T04:43:58.242012+00:00",
-  "notes": "Upload Faktur: teks konfirmasi menyebut rentang Tanggal Faktur bila filter itu aktif; peringatan faktur ganda menyesuaikan aksi (tidak lagi menyebut PDF di luar Download PDF)",
-  "sha256": "0017fdbdd7a84e70cbea1e832b8b99489e94a1320668eebac6b98d935ad5163d"
+  "version": "1.0.32",
+  "url": "https://bucket.alvifsandana.dev/coretax-auto/coretax-auto-v1.0.32.zip",
+  "release_date": "2026-12-18T08:53:24.804525+00:00",
+  "notes": "Penyesuaian ke UI baru CoreTax (18-12-2026): menu e-Faktur, panel Filter (Masa Pajak, Tahun, Tanggal Faktur), pembacaan tabel, Monitoring > XML dan tombol Ekspor ke Excel",
+  "sha256": "1488b46b24450df29ed2ceb266b3ca412065b5ee6855e5488817e51005f28615"
 }
