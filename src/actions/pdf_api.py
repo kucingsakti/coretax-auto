@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from src.actions.invoice_filters import REFRESH_SCRIPT
+from src.actions.list_capture import CAPTURE_SCRIPT, CAPTURED_SCRIPT, DGT_JS
 from src.models.enums import TaxType
 
 
@@ -134,63 +135,16 @@ AUTH_REFRESH_TIMEOUT = 15.0  # seconds to wait for a request with fresh headers
 AUTH_POLL = 0.5
 SCRIPT_TIMEOUT = 300  # seconds for one async script (a list page or a PDF batch)
 
-# Hooks XMLHttpRequest once; every call also forgets the last captured list request,
-# so a list from another menu is never reused.
-CAPTURE_SCRIPT = """
-    window.__coretaxList = null;
-    if (window.__coretaxPdfCapture) { return; }
-    window.__coretaxPdfCapture = true;
-    window.__coretaxAuthStamp = window.__coretaxAuthStamp || 0;
-    var proto = XMLHttpRequest.prototype;
-    var open = proto.open, setHeader = proto.setRequestHeader, send = proto.send;
-    proto.open = function (method, url) {
-        this.__coretaxUrl = String(url);
-        this.__coretaxHeaders = {};
-        return open.apply(this, arguments);
-    };
-    proto.setRequestHeader = function (name, value) {
-        if (this.__coretaxHeaders) { this.__coretaxHeaders[name] = value; }
-        return setHeader.apply(this, arguments);
-    };
-    proto.send = function (body) {
-        var url = this.__coretaxUrl || '';
-        var headers = this.__coretaxHeaders;
-        if (!this.__coretaxReplay && url.indexOf('/einvoiceportal/api/') !== -1
-                && headers && headers['Authorization']) {
-            window.__coretaxAuthStamp += 1;
-            window.__coretaxAuth = {headers: headers, stamp: window.__coretaxAuthStamp};
-            if (/\\/(outputinvoice|inputinvoice|outputreturn|inputreturn)\\/list(\\?|$)/.test(url)
-                    && typeof body === 'string') {
-                window.__coretaxList = {url: url, body: body};
-            }
-        }
-        return send.apply(this, arguments);
-    };
-"""
-
-# The captured list request without its headers, or null
-CAPTURED_SCRIPT = """
-    var c = window.__coretaxList;
-    if (!c) { return null; }
-    try { return {url: c.url, body: JSON.parse(c.body)}; } catch (e) { return null; }
-"""
+# CAPTURE_SCRIPT hooks the page's list requests and CAPTURED_SCRIPT reads the last
+# one (see list_capture).
 
 AUTH_STAMP_SCRIPT = "return window.__coretaxAuth ? window.__coretaxAuth.stamp : 0;"
 
 # POST with the headers of CoreTax's latest request; done(xhr) when it ends.
-# CoreTax's request interceptor adds X-DGT-CODE (an int32 hash of the JSON text, key "Test",
-# base64 little-endian) to every POST. The server did not check it on 2026-12-17, but the
-# copied header is replaced by the hash of the body sent so replays match CoreTax's own.
-_POST_JS = """
-    var dgtCode = function (text) {
-        var g = new Int32Array(1), key = 'Test';
-        for (var i = 0; i < text.length; i++) {
-            g[0] ^= 31 * (key.charCodeAt(i % key.length) + text.charCodeAt(i));
-        }
-        var bytes = new Uint8Array(4);
-        new DataView(bytes.buffer).setInt32(0, g[0], true);
-        return btoa(String.fromCharCode.apply(null, bytes));
-    };
+# CoreTax's request interceptor adds X-DGT-CODE (see list_capture.DGT_JS) to every POST.
+# The server did not check it on 2026-12-17, but the copied header is replaced by the
+# hash of the body sent so replays match CoreTax's own.
+_POST_JS = DGT_JS + """
     var post = function (url, body, done) {
         var auth = window.__coretaxAuth;
         var headers = auth ? auth.headers : {};
