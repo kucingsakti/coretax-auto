@@ -248,15 +248,13 @@ def test_navigation_click_intercepted_falls_back_to_js(pdf_action, monkeypatch):
     from selenium.common.exceptions import ElementClickInterceptedException
 
     monkeypatch.setattr(list_mod, "apply_invoice_filters", lambda driver, filters: None)
-    item = MagicMock()
-    item.click.side_effect = ElementClickInterceptedException("covered by .tw-bar-top")
     link = MagicMock()
-    link.find_element.return_value = item
+    link.click.side_effect = ElementClickInterceptedException("covered by .tw-bar-top")
     pdf_action.driver.find_element.return_value = link
     pdf_action.pdf_api = MagicMock()
 
     assert pdf_action._navigate_and_filter() is True
-    pdf_action.driver.execute_script.assert_any_call("arguments[0].click();", item)
+    pdf_action.driver.execute_script.assert_any_call("arguments[0].click();", link)
 
 
 def test_rename_file_caps_long_reference_and_name(pdf_action, tmp_path):

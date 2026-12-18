@@ -6,11 +6,10 @@ from typing import Optional, List, Dict
 from pathlib import Path
 import pandas as pd
 import xml.etree.ElementTree as ET
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 
 from src.actions.base_action import BaseAction
-from src.actions.einvoice_nav import open_einvoice_dashboard
+from src.actions.einvoice_nav import open_einvoice_dashboard, open_einvoice_page, page_for
+from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
 from src.models.enums import TaxType
 from src.utils.logger import log
 from src.utils.paths import get_app_dir
@@ -201,73 +200,34 @@ class CekImportCoreTaxAction(BaseAction):
             except Exception as e:
                 log.error(f"Failed navigation to Dashboard: {e}")
 
-            # 2. Navigation Step 2: Target Page
+            # 2. Navigation Step 2: the invoice list of the tax type
+            page = page_for(self.tax_type, default="input-tax")
             try:
-                if self.tax_type == TaxType.PAJAK_KELUARAN:
-                    target_href = "output-tax"
-                    label = "Output Tax"
-                elif self.tax_type == TaxType.PAJAK_MASUKAN:
-                    target_href = "input-tax"
-                    label = "Input Tax"
-                elif self.tax_type == TaxType.RETUR_PAJAK_KELUARAN:
-                    target_href = "output-return"
-                    label = "Retur Output Tax"
-                elif self.tax_type == TaxType.RETUR_PAJAK_MASUKAN:
-                    target_href = "input-return"
-                    label = "Retur Input Tax"
-                else:
-                    target_href = "input-tax" # Default based on init in app.py
-                    label = "Input Tax"
-
-                log.info(f"Navigating to {label} ({target_href})...")
-                target_link = self.driver.find_element(By.CSS_SELECTOR, f'li a[href*="/e-invoice-portal/id-ID/{target_href}"]')
-                target_li = target_link.find_element(By.XPATH, "./..")
-                target_li.click()
-                self.update_progress(f"Menunggu loading {label}...", 15)
+                log.info(f"Navigating to {page}...")
+                open_einvoice_page(self.driver, page)
+                self.update_progress(f"Menunggu loading {page}...", 15)
                 time.sleep(5)
             except Exception as e:
                 log.error(f"Failed navigation to Target Page: {e}")
+                self.update_progress("ERROR: Gagal membuka halaman target", 0)
                 return False
 
             time.sleep(3)
 
-            # 3. Apply Filters
+            # 3. Apply Masa Pajak and Tahun; a wrong list would report every reference missing
             if self.masa_pajak_tahun or self.masa_pajak_bulan:
                 self.update_progress("Menerapkan filter...", 20)
                 try:
-                    if self.masa_pajak_tahun:
-                        year_input = self.driver.find_element(By.CSS_SELECTOR, '#filterTaxInvoiceYear input')
-                        year_input.click()
-                        year_input.clear()
-                        year_input.send_keys(self.masa_pajak_tahun)
-                        log.info(f"Applied year filter: {self.masa_pajak_tahun}")
-
-                    if self.masa_pajak_bulan:
-                        try: # Clear existing (probe: icon is absent when no period is set)
-                            with self.no_implicit_wait():
-                                clear_icon = self.driver.find_element(By.CSS_SELECTOR, '#filterTaxInvoicePeriod .p-dropdown-clear-icon.pi.pi-times')
-                            clear_icon.click()
-                        except Exception:
-                            pass
-
-                        period_dropdown = self.driver.find_element(By.ID, "filterTaxInvoicePeriod")
-                        period_dropdown.click()
-                        period_input = self.driver.switch_to.active_element
-                        period_input.send_keys(self.masa_pajak_bulan)
-                        time.sleep(1)
-                        period_input.send_keys(Keys.ARROW_DOWN)
-                        period_input.send_keys(Keys.ENTER)
-                        log.info(f"Applied month filter: {self.masa_pajak_bulan}")
-
-                    # Refresh button
-                    refresh_btn = self.driver.find_element(By.CSS_SELECTOR, 'button[icon="pi pi-refresh"]')
-                    refresh_btn.click()
-                    self.update_progress("Menunggu data setelah filter...", 25)
-                    time.sleep(5)
-                except Exception as e:
+                    filters = InvoiceFilters.from_inputs(
+                        self.masa_pajak_bulan or "", self.masa_pajak_tahun or "", "", ""
+                    )
+                    apply_invoice_filters(self.driver, filters)
+                except (InvoiceFilterError, ValueError) as e:
                     log.error(f"Failed to apply filters: {e}")
-                    self.update_progress("Gagal menerapkan filter, mencoba lanjut...", 25)
-            
+                    self.update_progress(f"ERROR: Gagal menerapkan filter: {e}", 0)
+                    return False
+                self.update_progress("Menunggu data setelah filter...", 25)
+
             return True
         except Exception as e:
             log.error(f"Navigation error: {e}")

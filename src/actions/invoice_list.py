@@ -5,13 +5,9 @@ filtered list through the request CoreTax sent (see pdf_api.CoreTaxPdfApi).
 """
 import time
 
-from selenium.common.exceptions import ElementClickInterceptedException
-from selenium.webdriver.common.by import By
-
-from src.actions.einvoice_nav import open_einvoice_dashboard
+from src.actions.einvoice_nav import open_einvoice_dashboard, open_einvoice_page, page_for
 from src.actions.invoice_filters import InvoiceFilterError, apply_invoice_filters
 from src.actions.pdf_api import LIST_PAGE_ROWS, menu_for
-from src.models.enums import TaxType
 from src.utils.logger import log
 
 SESSION_EXPIRED_MESSAGE = "ERROR: Sesi CoreTax kedaluwarsa, login ulang lalu coba lagi"
@@ -32,19 +28,12 @@ class InvoiceListMixin:
     # What a rerun does with the invoices already handled, appended to the duplicate warning
     RERUN_HINT = ""
 
-    def _click_menu(self, element):
-        """Click a sidebar item; a scrolled page puts it under the fixed top bar, then click by JS."""
-        try:
-            element.click()
-        except ElementClickInterceptedException:
-            self.driver.execute_script("arguments[0].click();", element)
-
     def _navigate_and_filter(self):
         """Helper to handle common navigation and filtering"""
         try:
             # 1. Navigation Step 1: Dashboard
             try:
-                open_einvoice_dashboard(self.driver, self.browser_controller, click=self._click_menu)
+                open_einvoice_dashboard(self.driver, self.browser_controller)
                 self.update_progress("Menunggu loading Dashboard...", 10)
                 time.sleep(5)  # Wait for load
             except Exception as e:
@@ -52,34 +41,12 @@ class InvoiceListMixin:
                 self.update_progress("ERROR: Gagal membuka halaman Dashboard", 0)
                 return False
                 
-            # 2. Navigation Step 2: Target Page (Output Tax or Input Tax)
+            # 2. Navigation Step 2: the invoice list of the tax type
+            page = page_for(self.tax_type)
             try:
-                # Determine target based on tax_type
-                if self.tax_type == TaxType.PAJAK_KELUARAN:
-                    target_href = "output-tax"
-                    label = "Output Tax"
-                elif self.tax_type == TaxType.PAJAK_MASUKAN:
-                    target_href = "input-tax"
-                    label = "Input Tax"
-                elif self.tax_type == TaxType.RETUR_PAJAK_KELUARAN:
-                    target_href = "output-return"
-                    label = "Retur Output Tax"
-                elif self.tax_type == TaxType.RETUR_PAJAK_MASUKAN:
-                    target_href = "input-return"
-                    label = "Retur Input Tax"
-                else:
-                    target_href = "output-tax" # Default
-                    label = "Output Tax"
-                    
-                log.info(f"Navigating to {label} ({target_href})...")
-                
-                target_link = self.driver.find_element(
-                    By.CSS_SELECTOR, f'li a[href*="/e-invoice-portal/id-ID/{target_href}"]'
-                )
-                target_li = target_link.find_element(By.XPATH, "./..")
-                self._click_menu(target_li)
-                
-                self.update_progress(f"Menunggu loading {label}...", 15)
+                log.info(f"Navigating to {page}...")
+                open_einvoice_page(self.driver, page)
+                self.update_progress(f"Menunggu loading {page}...", 15)
                 time.sleep(5)  # Wait for load
             except Exception as e:
                 log.error(f"Failed navigation to Target Page: {e}")

@@ -15,7 +15,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
 from src.actions.base_action import BaseAction
-from src.actions.einvoice_nav import open_einvoice_dashboard
+from src.actions.einvoice_nav import open_einvoice_dashboard, open_einvoice_page, page_for
 from src.actions.invoice_filters import InvoiceFilterError, InvoiceFilters, apply_invoice_filters
 from src.models.enums import TaxType
 from src.utils.data_handler import DataHandler
@@ -118,27 +118,10 @@ class DownloadXMLMonitoringAction(BaseAction):
                 self.update_progress("ERROR: Gagal membuka halaman Dashboard", 0)
                 return False
 
-            # 2. Navigation Step 2: Target Page
+            # 2. Navigation Step 2: the invoice list of the tax type
             try:
-                if self.tax_type == TaxType.PAJAK_KELUARAN:
-                    target_href = "output-tax"
-                elif self.tax_type == TaxType.PAJAK_MASUKAN:
-                    target_href = "input-tax"
-                elif self.tax_type == TaxType.RETUR_PAJAK_KELUARAN:
-                    target_href = "output-return"
-                elif self.tax_type == TaxType.RETUR_PAJAK_MASUKAN:
-                    target_href = "input-return"
-                else:
-                    target_href = "output-tax"
-
-                target_link = self.driver.find_element(
-                    By.CSS_SELECTOR,
-                    f'li a[href*="/e-invoice-portal/id-ID/{target_href}"]',
-                )
-                target_li = target_link.find_element(By.XPATH, "./..")
-                target_li.click()
-
-                self.update_progress(f"Menunggu loading halaman...", 15)
+                open_einvoice_page(self.driver, page_for(self.tax_type))
+                self.update_progress("Menunggu loading halaman...", 15)
                 time.sleep(5)
             except Exception as e:
                 log.error(f"Failed navigation to Target Page: {e}")

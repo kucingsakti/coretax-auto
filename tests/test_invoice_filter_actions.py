@@ -123,3 +123,64 @@ def test_cek_import_from_home_opens_dashboard_by_url(monkeypatch):
     a._navigate_and_filter()
 
     a.browser_controller.navigate.assert_called_once_with(EINVOICE_DASHBOARD)
+
+
+@pytest.mark.parametrize("tax_type, page", [
+    (TaxType.PAJAK_KELUARAN, "output-tax"),
+    (TaxType.RETUR_PAJAK_MASUKAN, "input-return"),
+])
+def test_navigate_clicks_the_sidebar_link_of_the_tax_type(action_setup, tax_type, page):
+    """Since 2026-12-18 the sidebar links are not inside an li: the link itself is clicked."""
+    action_cls, _apply = action_setup
+    a = action_cls(tax_type, MagicMock(), MagicMock())
+    a.pdf_api = MagicMock()
+    a.driver.current_url = HOME
+    a.browser_controller.navigate.return_value = True
+    link = a.driver.find_element.return_value
+
+    assert a._navigate_and_filter() is True
+
+    selectors = [c.args[1] for c in a.driver.find_element.call_args_list]
+    assert f'a[href$="/e-invoice-portal/id-ID/{page}"]' in selectors
+    link.click.assert_called_once_with()
+    link.find_element.assert_not_called()
+
+
+def test_cek_import_clicks_the_sidebar_link_and_applies_filters(monkeypatch):
+    import src.actions.cek_import_coretax as imp_mod
+
+    monkeypatch.setattr(imp_mod.time, "sleep", lambda *_a, **_k: None)
+    apply = MagicMock()
+    monkeypatch.setattr(imp_mod, "apply_invoice_filters", apply)
+    a = imp_mod.CekImportCoreTaxAction(
+        TaxType.PAJAK_MASUKAN, MagicMock(), "x.xlsx", MagicMock(),
+        masa_pajak_bulan="November", masa_pajak_tahun="2026",
+    )
+    a.driver.current_url = HOME
+    a.browser_controller.navigate.return_value = True
+    link = a.driver.find_element.return_value
+
+    assert a._navigate_and_filter() is True
+
+    selectors = [c.args[1] for c in a.driver.find_element.call_args_list]
+    assert 'a[href$="/e-invoice-portal/id-ID/input-tax"]' in selectors
+    link.click.assert_called_once_with()
+    apply.assert_called_once_with(a.driver, InvoiceFilters("November", "2026"))
+
+
+def test_cek_import_filter_error_aborts(monkeypatch):
+    import src.actions.cek_import_coretax as imp_mod
+
+    monkeypatch.setattr(imp_mod.time, "sleep", lambda *_a, **_k: None)
+    monkeypatch.setattr(imp_mod, "apply_invoice_filters", MagicMock(side_effect=InvoiceFilterError("x")))
+    a = imp_mod.CekImportCoreTaxAction(
+        TaxType.PAJAK_MASUKAN, MagicMock(), "x.xlsx", MagicMock(),
+        masa_pajak_bulan="November", masa_pajak_tahun="2026",
+    )
+    a.driver.current_url = HOME
+    a.browser_controller.navigate.return_value = True
+    messages = []
+    a.set_progress_callback(lambda m, p=0: messages.append(m))
+
+    assert a._navigate_and_filter() is False
+    assert messages[-1] == "ERROR: Gagal menerapkan filter: x"
